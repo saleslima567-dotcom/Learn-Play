@@ -2,11 +2,12 @@ import { ArrowLeft, BookOpen, CheckCircle2, CreditCard, Download, QrCode, Wallet
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { money } from '../presentation';
+import { DemoCardFields } from './DemoCardFields';
 import './payment-checkout.css';
 
 const methods = [
   { id: 'pix', label: 'Pix', description: 'QR Code para a simulação', Icon: QrCode },
-  { id: 'credit', label: 'Cartão de crédito', description: 'Pagamento de teste com cartão fictício', Icon: CreditCard },
+  { id: 'credit', label: 'Cartão de crédito', description: 'Simulação de pagamento no crédito', Icon: CreditCard },
   { id: 'debit', label: 'Cartão de débito', description: 'Débito simulado em conta', Icon: WalletCards },
 ] as const;
 type Method = typeof methods[number]['id'];
@@ -80,13 +81,13 @@ export function PaymentCheckout({ enrollmentId, userId, api, back, approved }: P
   return <main className="payment-page" aria-labelledby="payment-heading">
     <button className="back payment-back" onClick={back}><ArrowLeft size={16} aria-hidden="true"/> Meus cursos</button>
     <h1 id="payment-heading" ref={heading} tabIndex={-1}>{active ? 'Matrícula confirmada' : 'Pagamento da matrícula'}</h1>
-    <p className="payment-notice"><span>Modo de teste</span> Nenhuma cobrança será feita.</p>
+    <p className="payment-notice">Pagamento simulado · Sem cobrança</p>
     {payment.isPending && <p role="status">Carregando matrícula…</p>}
     {payment.isError && !data && <div className="payment-error" role="alert">
       <p>{payment.error.message}</p>
       <button className="back" onClick={() => void payment.refetch()}>Tentar novamente</button>
     </div>}
-    {data && <form className="payment-layout" onSubmit={event => {
+    {data && <form className="payment-layout" autoComplete="off" onSubmit={event => {
       event.preventDefault();
       if (!busy && data.available && data.reference && !change.isError) confirm.mutate(data.reference);
     }}>
@@ -120,9 +121,10 @@ export function PaymentCheckout({ enrollmentId, userId, api, back, approved }: P
               : data.qr_url ? <div className="payment-method-detail payment-pix">
                 <img src={data.qr_url} width={136} height={136} alt="QR Code do Pix de teste"/>
                 <div><h3>Pix de teste</h3><p>Este QR Code identifica a simulação no LearnPlay. Para concluir, use o botão de confirmação.</p></div>
-              </div>
-              : method && <p className="payment-method-detail">Na simulação com cartão, basta confirmar. Nenhum dado do seu cartão é solicitado.</p>}
+              </div> : null}
           </div>
+          {!preparing && (selected === 'credit' || selected === 'debit') &&
+            <DemoCardFields key={selected} method={selected} disabled={confirm.isPending}/>}
         </>}
       </section>
       <section className="payment-summary" aria-labelledby="payment-summary-heading">
