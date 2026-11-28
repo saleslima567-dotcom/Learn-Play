@@ -100,7 +100,9 @@ async function open(id:string, lesson?:string){try{const detail=await api<C>(`/a
   SUser(d.user);
   SD(false);
   SM('');
-  note(`bem-vindo, ${d.user.name.split(' ')[0]}!`);
+  if (view !== 'payment' && !(pending && pending.price > 0 && d.user.role === 'student')) {
+    note(`bem-vindo, ${d.user.name.split(' ')[0]}!`);
+  }
   if (pending && d.user.role === 'student') await join(pending, true);
   else if (pending) note('Entre com uma conta de aluno para iniciar o curso.');
 }
@@ -143,7 +145,7 @@ async function join(c: C, start = false) {
 }
 async function learn(c:C, requestedLessonId?:string){try{await pendingResume.current;const d=await api<{items:{lessons:L[]}[];progress_percent:number}>(`/api/v1/courses/${c.id}/lessons`),detail=await api<C>(`/api/v1/courses/${c.id}`),resume=await api<{lesson_id:string|null}>(`/api/v1/me/resume/${c.id}`);detail.lessons=d.items.flatMap(x=>x.lessons);detail.resume_lesson_id=requestedLessonId ?? resume.lesson_id;SActive(detail);SV('learn')}catch(e){note((e as Error).message)}}async function toggleFavorite(c:C){if(!user){SM('login');note('entre para salvar cursos favoritos.');return}if(user.role!=='student'){note('favoritos estão disponíveis para alunos.');return}const exists=favorites.some(x=>x.id===c.id);try{if(exists){await api(`/api/v1/me/favorites/${c.id}`,{method:'DELETE'});SFav(favorites.filter(x=>x.id!==c.id));note('curso removido dos favoritos.')}else{await api(`/api/v1/me/favorites/${c.id}`,{method:'POST'});SFav([c,...favorites]);note('curso salvo nos favoritos.')}}catch(e){note((e as Error).message)}}async function logout(){await pendingResume.current;await api('/api/v1/auth/logout',{method:'POST'});csrf='';SUser(null);SFav([]);SActive(null);SV('home');note('sessão encerrada')}
 const paymentEnrollmentId = view === 'payment' ? readPaymentEnrollment() : null;
-return <div className="shell"><header onKeyDown={event => {
+return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><header onKeyDown={event => {
   if (event.key === 'Escape' && drawer && !modal) {
     SD(false);
     menuToggle.current?.focus();
