@@ -4,7 +4,7 @@
 
 **Aprender abre caminhos.**
 
-Plataforma web de cursos online com catálogo, matrículas, aulas, avaliações e acompanhamento de progresso. As fichas dos cursos mostram os pré-requisitos e a lista de aulas. Em **Meus cursos**, cada matrícula ativa indica de onde retomar. **Projetos** e **Temas** ajudam a encontrar cursos por entrega e assunto. Ao concluir um curso com projeto, o aluno pode registrar o link privado da entrega.
+Plataforma acadêmica de cursos online com catálogo, aulas, avaliações e acompanhamento de progresso. Experimente a matrícula com pagamento simulado, estude Python com exercícios e materiais e compartilhe seu certificado de conclusão por um link verificável.
 
 [![LearnPlay Quality](https://github.com/saleslima567-dotcom/Learn-Play/actions/workflows/quality.yml/badge.svg)](https://github.com/saleslima567-dotcom/Learn-Play/actions/workflows/quality.yml)
 ![Status](https://img.shields.io/badge/status-prot%C3%B3tipo%20acad%C3%AAmico-87283f?style=flat)
@@ -23,29 +23,30 @@ O **LearnPlay** é um protótipo acadêmico de plataforma de aprendizagem online
 
 O projeto inclui uma **SPA em React** e uma **API REST em Flask**, com persistência em banco de dados, autorização por perfil e funcionalidades demonstrativas de matrícula e aprendizagem. A interface utiliza uma identidade em **vinho e grafite**, com alternância entre temas claro e escuro e ajustes de acessibilidade.
 
-> **Importante:** o projeto é uma demonstração funcional, não um serviço comercial. O pagamento, o player de vídeo e o envio de notificações externas são simulados. Nenhuma cobrança real é processada.
-
-### Pagamento de teste
-
-Nos cursos pagos, o aluno cria uma matrícula pendente, escolhe Pix, cartão de crédito ou cartão de débito e confirma a simulação. O QR Code do Pix contém apenas um identificador de teste do LearnPlay. O checkout não solicita dados bancários ou de cartão. Após a confirmação, as aulas ficam disponíveis e o comprovante em PDF pode ser baixado na tela de confirmação ou em **Meus cursos**. Os cursos gratuitos mantêm matrícula imediata.
+Pagamentos, reprodução de vídeo e notificações externas são demonstrativos. A aplicação não processa cobranças reais.
 
 ## Funcionalidades
 
 | Perfil | Recursos disponíveis |
 | --- | --- |
-| **Visitante** | Explorar o catálogo, buscar cursos e aulas publicadas, combinar objetivo e nível, consultar a lista de aulas e conhecer os projetos de cada curso. |
-| **Aluno** | Cadastrar-se, entrar, matricular-se, salvar favoritos, retomar aulas, registrar conclusões, acompanhar progresso, responder avaliações e emitir certificado imprimível quando elegível. |
-| **Professor** | Criar rascunhos de cursos, adicionar aulas, configurar avaliação e publicar cursos válidos. |
+| **Visitante** | Explorar o catálogo, buscar cursos por título, assunto ou aula e filtrar por objetivo e nível. Ver pré-requisitos, aulas, preço e docente de cada curso. |
+| **Aluno** | Matricular-se, salvar favoritos, retomar aulas, acompanhar a conclusão, responder avaliações e emitir certificado. |
+| **Professor** | Criar rascunhos, adicionar aulas, configurar avaliações e publicar cursos. |
 | **Administrador** | Consultar usuários, alterar perfis, suspender ou reativar contas e excluir contas de aluno com confirmação. |
 
-### Experiência de aprendizagem
+### Aulas, prática e progresso
 
-- **Matrículas:** cursos gratuitos com ativação e cursos pagos com confirmação **demonstrativa**.
-- **Progresso persistido:** conclusão de aula idempotente, percentual calculado no backend e retomada da última aula acessada.
-- **Avaliações:** tentativas limitadas e correção realizada no servidor.
-- **Painel do aluno:** cursos em andamento e gráfico de conclusão alimentado pelos dados das matrículas ativas.
-- **Interface:** responsividade, temas claro/escuro, estados de foco, animações leves e respeito à preferência por movimento reduzido.
-- **Notificações na interface:** avisos de ações e erros apresentados ao usuário.
+- **Meus cursos** mostra a última aula acessada, o percentual de conclusão e um gráfico de progresso das matrículas ativas. O aluno pode retomar o curso ou revisar aulas concluídas.
+- **Python do zero ao primeiro projeto** traz aulas escritas organizadas em módulos, exercícios com feedback, um resumo para baixar e o código do projeto de lista de tarefas (`tarefas.py`).
+- **Avaliações** têm limite de tentativas e correção na API. Nos cursos com projeto, o aluno que conclui as aulas pode registrar em caráter privado o link da sua entrega.
+- **Certificados** ficam disponíveis após a conclusão das aulas. O aluno pode imprimir ou salvar em PDF e gerar um link público de verificação, com opção de revogar o compartilhamento.
+- **Interface** responsiva, com temas claro e escuro, foco visível e respeito à preferência por movimento reduzido.
+
+### Matrícula e pagamento simulado
+
+1. Em cursos gratuitos, o aluno recebe acesso assim que se matricula. Em cursos pagos, a matrícula fica pendente até a confirmação da simulação.
+2. No checkout, escolha **Pix** com QR Code de teste ou **cartão de crédito ou débito**. No cartão, é possível preencher nome completo, número, validade e CVV com os dados fictícios de exemplo. O preenchimento fica no navegador.
+3. Confira o curso, a forma escolhida e o valor no resumo. Ao confirmar, a plataforma libera as aulas e disponibiliza o **comprovante de pagamento simulado em PDF** na confirmação e em **Meus cursos**.
 
 ## Tecnologias
 
@@ -54,13 +55,12 @@ Nos cursos pagos, o aluno cria uma matrícula pendente, escolhe Pix, cartão de 
 | **Frontend** | React 19, TypeScript, Vite 8, HTML e CSS |
 | **Componentes e visual** | Tailwind CSS 4, componentes shadcn/ui, Lucide React |
 | **Interações** | Motion, Sonner |
-| **Dados e formulários** | TanStack Query (catálogo), React Hook Form, Zod |
+| **Dados e formulários** | TanStack Query, React Hook Form, Zod |
 | **Gráficos** | Recharts (carregado sob demanda no painel do aluno) |
 | **API** | Python 3.12, Flask, Flask-SQLAlchemy, SQLAlchemy |
+| **QR Code e comprovante** | qrcode, ReportLab |
 | **Persistência** | PostgreSQL no Docker Compose/Render; SQLite na execução local e nos testes |
 | **Infraestrutura e qualidade** | Docker, Docker Compose, Render, GitHub Actions e pytest |
-
-> As bibliotecas são integradas de forma incremental: o **TanStack Query** atende atualmente ao catálogo, e os componentes shadcn/ui não substituem toda a interface original.
 
 ## Arquitetura implementada
 
@@ -84,7 +84,7 @@ Learn-Play/
 ├── frontend/
 │   ├── src/
 │   │   ├── components/              # Páginas de catálogo e componentes de UI
-│   │   ├── features/                # Painel e gráfico de progresso
+│   │   ├── features/                # Catálogo, aula, progresso e checkout
 │   │   ├── motion/                  # Comportamento de animações
 │   │   ├── main.tsx                 # Aplicação React e navegação
 │   │   ├── model.ts                 # Tipos de domínio compartilhados
@@ -93,6 +93,7 @@ Learn-Play/
 │   └── package.json
 ├── backend/
 │   ├── learnplay/app.py             # Modelos, regras e endpoints Flask
+│   ├── learnplay/demo_payments.py   # QR Code e comprovantes PDF
 │   ├── tests/test_api.py            # Testes da API
 │   ├── init_db.py                   # Inicialização de dados e esquema
 │   ├── worker.py                    # Outbox demonstrativa
@@ -169,7 +170,7 @@ No Render, as senhas dos perfis de teste são configuradas pelas variáveis `DEM
 
 ## Testes e integração contínua
 
-O GitHub Actions executa automaticamente a compilação do frontend e os testes da API em pull requests e atualizações da branch `main`.
+O GitHub Actions compila o frontend, executa os testes da API e audita dependências em pull requests e atualizações da branch `main`. Os testes da API cobrem, entre outros fluxos, o acesso às aulas após o pagamento simulado, a emissão do comprovante e a proteção contra acesso por outra conta.
 
 **Frontend:**
 
