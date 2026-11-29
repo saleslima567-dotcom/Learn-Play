@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import ipaddress
 import time
 from html import escape as html_escape
@@ -18,6 +19,7 @@ from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import UniqueConstraint, and_, case, func, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import selectinload
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -61,6 +63,15 @@ class RateLimitBucket(db.Model):
     key = db.Column(db.String(64), primary_key=True)
     window = db.Column(db.BigInteger, primary_key=True)
     count = db.Column(db.Integer, nullable=False)
+
+
+def purge_stale_sessions():
+    cutoff = now_utc() - timedelta(days=7)
+    result = db.session.execute(ServerSession.__table__.delete().where(
+        (ServerSession.expires_at < cutoff) | (ServerSession.revoked_at < cutoff),
+    ))
+    db.session.commit()
+    return result.rowcount
 
 
 def take_rate_limit(scope, subject, limit, seconds=600):
@@ -122,6 +133,8 @@ def revoke_insecure_demo_sessions():
     defaults = {row[2] for row in DEMO_ACCOUNTS}
     configured = [os.getenv(key, '') for _, key, _ in DEMO_ACCOUNTS]
     for email, key, default in DEMO_ACCOUNTS:
+        if '\x00' in email:
+            return problem(401, 'E-mail ou senha inválidos')
         user = User.query.filter_by(email=email).first()
         if not user or not check_password_hash(user.password_hash, default):
             continue
@@ -156,8 +169,9 @@ class Course(db.Model):
     cover_color = db.Column(db.String(20), nullable=False, default='violet')
     instructor = db.relationship('User', foreign_keys=[instructor_id])
 
-    def public(self, details=False, include_titles=False):
-        lessons = Lesson.query.join(Section).filter(Section.course_id == self.id, Lesson.status == 'published').order_by(Section.position, Lesson.position).all()
+    def public(self, details=False, include_titles=False, lessons=None):
+        if lessons is None:
+            lessons = Lesson.query.join(Section).filter(Section.course_id == self.id, Lesson.status == 'published').order_by(Section.position, Lesson.position).all()
         demo_name = None
         if self.instructor.email == DEMO_INSTRUCTOR_EMAIL:
             demo_name = DEMO_COURSE_INSTRUCTORS.get((self.category, self.title))
@@ -170,7 +184,8 @@ class Course(db.Model):
             data['lesson_titles'] = [lesson.title for lesson in lessons]
         if details:
             data['lessons'] = [x.public() for x in lessons]
-            data['assessment'] = Assessment.query.filter_by(course_id=self.id).first().public() if Assessment.query.filter_by(course_id=self.id).first() else None
+            assessment = Assessment.query.filter_by(course_id=self.id).first()
+            data['assessment'] = assessment.public() if assessment else None
         return data
 
 
@@ -318,13 +333,51 @@ def progress_for(student_id, course_id):
         return 0
     done = db.session.query(func.count(LessonCompletion.id)).join(Lesson).join(Section).filter(
         LessonCompletion.student_id == student_id, Section.course_id == course_id, Lesson.status == 'published').scalar() or 0
-    return round(done * 100 / total)
+    return 100 if done == total else min(99, round(done * 100 / total))
 
 
 def course_lessons_completed(student_id, course_id):
     published = Lesson.query.join(Section).filter(Section.course_id == course_id, Lesson.status == 'published')
     completed_ids = db.session.query(LessonCompletion.lesson_id).filter_by(student_id=student_id)
     return published.first() is not None and published.filter(~Lesson.id.in_(completed_ids)).first() is None
+
+
+class InvalidField(ValueError):
+    pass
+
+
+def validated_text(value, label, minimum, maximum):
+    if not isinstance(value, str) or not minimum <= len(value.strip()) <= maximum:
+        raise InvalidField(f'{label}: informe de {minimum} a {maximum} caracteres')
+    clean = value.strip()
+    if '\x00' in clean:
+        raise InvalidField(f'{label}: texto inválido')
+    return clean
+
+
+def validated_integer(value, label, minimum, maximum):
+    if type(value) is not int and not (isinstance(value, str) and value.strip().isascii()
+                                       and value.strip().isdecimal() and len(value.strip()) <= 10):
+        raise InvalidField(f'{label}: informe um número inteiro')
+    number = int(value)
+    if not minimum <= number <= maximum:
+        raise InvalidField(f'{label}: informe um valor de {minimum} a {maximum}')
+    return number
+
+
+def validated_price(value):
+    try:
+        price = Decimal(str(value)).quantize(Decimal('0.01'))
+        if price.is_finite() and Decimal('0') <= price <= Decimal('99999999.99'):
+            return price
+    except ArithmeticError:
+        pass
+    raise InvalidField('Informe um preço válido em reais')
+
+
+def insert_for_database(model):
+    insert = pg_insert if db.engine.dialect.name == 'postgresql' else sqlite_insert
+    return insert(model)
 
 
 def create_app(test_config=None):
@@ -352,6 +405,10 @@ def create_app(test_config=None):
     @app.errorhandler(RequestEntityTooLarge)
     def too_large(_error):
         return problem(413, 'Requisição muito grande')
+
+    @app.errorhandler(InvalidField)
+    def invalid_field(error):
+        return problem(422, str(error))
 
     @app.errorhandler(BadRequest)
     def malformed(_error):
@@ -409,7 +466,13 @@ def create_app(test_config=None):
         if certificate_verification:
             response.headers['X-Robots-Tag'] = 'noindex, nofollow'
         response.headers['X-Frame-Options'] = 'DENY'
-        response.headers['Content-Security-Policy'] = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+        script_policy = "'self'"
+        nonce = getattr(g, 'certificate_script_nonce', None)
+        if nonce:
+            script_policy += f" 'nonce-{nonce}'"
+        response.headers['Content-Security-Policy'] = (
+            f"frame-ancestors 'none'; object-src 'none'; base-uri 'self'; script-src {script_policy}"
+        )
         response.headers['Cache-Control'] = 'no-store' if certificate_verification or request.path.startswith('/api/v1/') else 'no-cache'
         if request.path.startswith('/api/v1/'):
             response.vary.add('Cookie')
@@ -433,10 +496,15 @@ def create_app(test_config=None):
             return wrapped
         return decorator
 
+    def csrf_for_session(raw):
+        # Bind the token to the session without invalidating it for other tabs.
+        return hmac.new(raw.encode(), b'learnplay-csrf-v1', hashlib.sha256).hexdigest()
+
     def establish_session(user_id=None):
         if g.server_session:
             g.server_session.revoked_at = now_utc()
-        raw, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        raw = secrets.token_urlsafe(32)
+        csrf = csrf_for_session(raw)
         record = ServerSession(id=token_hash(raw), user_id=user_id, csrf_hash=token_hash(csrf), expires_at=now_utc() + timedelta(hours=app.config['SESSION_TTL_HOURS']))
         db.session.add(record)
         return raw, csrf
@@ -462,10 +530,10 @@ def create_app(test_config=None):
     def csrf():
         if g.server_session:
             raw = request.cookies.get(app.config['SESSION_COOKIE_NAME'])
-            csrf_value = getattr(g, '_csrf_value', None)
-            if not csrf_value:
-                csrf_value = secrets.token_urlsafe(32)
-                g.server_session.csrf_hash = token_hash(csrf_value)
+            csrf_value = csrf_for_session(raw)
+            digest = token_hash(csrf_value)
+            if not secrets.compare_digest(digest, g.server_session.csrf_hash):
+                g.server_session.csrf_hash = digest
                 db.session.commit()
         else:
             raw, csrf_value = establish_session()
@@ -482,13 +550,18 @@ def create_app(test_config=None):
         name, email, password = data['name'].strip(), data['email'].strip().lower(), data['password']
         if len(name) < 2 or len(name) > 100 or not 3 <= len(email) <= 254 or email.count('@') != 1 or not all(email.split('@')) or any(c.isspace() for c in email) or len(password) < 10 or len(password) > 128:
             return problem(422, 'Informe nome, e-mail válido e senha entre 10 e 128 caracteres')
-        if User.query.filter_by(email=email).first():
+        if '\x00' in name or '\x00' in email:
+            return problem(422, 'Nome ou e-mail inválido')
+        statement = insert_for_database(User).values(
+            name=name, email=email, password_hash=generate_password_hash(password, method='scrypt'),
+        )
+        user_id = db.session.execute(statement.on_conflict_do_nothing(index_elements=['email'])
+                                     .returning(User.id)).scalar()
+        if user_id is None:
             return problem(409, 'Este e-mail já está cadastrado')
-        user = User(name=name, email=email, password_hash=generate_password_hash(password, method='scrypt'))
-        db.session.add(user)
-        db.session.flush()
-        raw, csrf_value = establish_session(user.id)
+        raw, csrf_value = establish_session(user_id)
         db.session.commit()
+        user = db.session.get(User, user_id)
         response = jsonify(user=user.public(), csrf_token=csrf_value)
         response.status_code = 201
         return session_cookie(response, raw)
@@ -526,12 +599,19 @@ def create_app(test_config=None):
 
     @app.get('/api/v1/courses')
     def list_courses():
-        query = Course.query.filter_by(status='published')
+        query = Course.query.filter_by(status='published').options(selectinload(Course.instructor))
         search = request.args.get('search', '').strip()
         if search:
             query = query.filter(Course.title.ilike(f'%{search[:100]}%'))
         items = query.order_by(Course.title).limit(min(max(request.args.get('limit', 20, type=int), 1), 100)).all()
-        return jsonify(items=[c.public(include_titles=True) for c in items], next_cursor=None)
+        lessons = {course.id: [] for course in items}
+        if items:
+            rows = db.session.query(Section.course_id, Lesson).select_from(Lesson).join(Section).filter(
+                Section.course_id.in_(lessons), Lesson.status == 'published',
+            ).order_by(Section.position, Lesson.position, Lesson.id)
+            for course_id, lesson in rows:
+                lessons[course_id].append(lesson)
+        return jsonify(items=[c.public(include_titles=True, lessons=lessons[c.id]) for c in items], next_cursor=None)
 
     @app.get('/api/v1/courses/<course_id>')
     def course_detail(course_id):
@@ -557,8 +637,7 @@ def create_app(test_config=None):
         if not course or course.status != 'published':
             return problem(404, 'Curso não encontrado')
         status = 'active' if course.price == 0 else 'pending_payment'
-        insert = pg_insert if db.engine.dialect.name == 'postgresql' else sqlite_insert
-        statement = insert(Enrollment).values(
+        statement = insert_for_database(Enrollment).values(
             id=str(uuid.uuid4()), student_id=g.user.id, course_id=course.id,
             status=status, activated_at=now_utc() if status == 'active' else None,
         )
@@ -578,18 +657,29 @@ def create_app(test_config=None):
         return jsonify(enrollment.public()), (201 if status == 'active' else 202) if created else 200
 
     def notify_enrollment(enrollment_id, student_id, course_id):
-        db.session.add(NotificationOutbox(event_key=f'enrollment:{enrollment_id}', recipient_id=student_id,
-                                          event_type='enrollment_confirmed', payload={'course_id': course_id}))
+        record_notification(f'enrollment:{enrollment_id}', student_id, 'enrollment_confirmed', course_id)
+
+    def record_notification(key, student_id, event_type, course_id):
+        statement = insert_for_database(NotificationOutbox).values(
+            event_key=key, recipient_id=student_id, event_type=event_type, payload={'course_id': course_id},
+        )
+        db.session.execute(statement.on_conflict_do_nothing(index_elements=['event_key']))
 
     def owned_enrollment(enrollment_id, lock=False):
         if len(enrollment_id) != 36:
             return None
         query = Enrollment.query.filter_by(id=enrollment_id, student_id=g.user.id)
-        if lock and db.engine.dialect.name == 'sqlite':
+        return lock_enrollment(query) if lock else query.first()
+
+    def lock_enrollment(query):
+        if db.engine.dialect.name == 'sqlite':
             # SQLite serializes writers and does not implement SELECT FOR UPDATE.
-            db.session.execute(update(Enrollment).where(Enrollment.id == enrollment_id,
-                               Enrollment.student_id == g.user.id).values(status=Enrollment.status))
-        return (query.with_for_update() if lock else query).first()
+            query.update({Enrollment.status: Enrollment.status}, synchronize_session=False)
+        return query.with_for_update().first()
+
+    def active_enrollment(course_id, lock=False):
+        query = Enrollment.query.filter_by(student_id=g.user.id, course_id=course_id, status='active')
+        return lock_enrollment(query) if lock else query.first()
 
     def payment_state(enrollment, payment):
         approved = bool(payment and payment.approved_at and enrollment.status == 'active')
@@ -751,10 +841,9 @@ def create_app(test_config=None):
         course = db.session.get(Course, course_id)
         if not course or course.status != 'published':
             return problem(404, 'Curso não encontrado')
-        favorite = Favorite.query.filter_by(student_id=g.user.id, course_id=course.id).first()
-        if not favorite:
-            db.session.add(Favorite(student_id=g.user.id, course_id=course.id))
-            db.session.commit()
+        statement = insert_for_database(Favorite).values(student_id=g.user.id, course_id=course.id)
+        db.session.execute(statement.on_conflict_do_nothing(index_elements=['student_id', 'course_id']))
+        db.session.commit()
         return jsonify(course=course.public()), 201
 
     @app.delete('/api/v1/me/favorites/<course_id>')
@@ -787,15 +876,16 @@ def create_app(test_config=None):
             Lesson.id == lesson_id, Section.course_id == course_id, Lesson.status == 'published').first()
         if not lesson:
             return problem(404, 'Aula publicada não encontrada neste curso')
-        resume = CourseResume.query.filter_by(student_id=g.user.id, course_id=course_id).first()
-        if resume:
-            resume.lesson_id = lesson.id
-            resume.updated_at = now_utc()
-        else:
-            resume = CourseResume(student_id=g.user.id, course_id=course_id, lesson_id=lesson.id)
-            db.session.add(resume)
+        updated_at = now_utc()
+        statement = insert_for_database(CourseResume).values(
+            student_id=g.user.id, course_id=course_id, lesson_id=lesson.id, updated_at=updated_at,
+        )
+        db.session.execute(statement.on_conflict_do_update(
+            index_elements=['student_id', 'course_id'],
+            set_={'lesson_id': statement.excluded.lesson_id, 'updated_at': statement.excluded.updated_at},
+        ))
         db.session.commit()
-        return jsonify(course_id=course_id, lesson_id=resume.lesson_id, updated_at=resume.updated_at.isoformat())
+        return jsonify(course_id=course_id, lesson_id=lesson.id, updated_at=updated_at.isoformat())
 
     @app.get('/api/v1/courses/<course_id>/lessons')
     @require_user('student')
@@ -820,7 +910,7 @@ def create_app(test_config=None):
         section = db.session.get(Section, lesson.section_id) if lesson else None
         if not lesson or not section or lesson.status != 'published':
             return problem(404, 'Aula não encontrada')
-        enrollment = Enrollment.query.filter_by(student_id=g.user.id, course_id=section.course_id, status='active').first()
+        enrollment = active_enrollment(section.course_id, lock=True)
         if not enrollment:
             return problem(403, 'Matrícula ativa necessária')
         completion = LessonCompletion.query.filter_by(student_id=g.user.id, lesson_id=lesson.id).first()
@@ -830,7 +920,8 @@ def create_app(test_config=None):
             db.session.flush()
             pct = progress_for(g.user.id, section.course_id)
             if pct == 100:
-                db.session.add(NotificationOutbox(event_key=f'course-complete:{g.user.id}:{section.course_id}', recipient_id=g.user.id, event_type='course_completed', payload={'course_id': section.course_id}))
+                record_notification(f'course-complete:{g.user.id}:{section.course_id}', g.user.id,
+                                    'course_completed', section.course_id)
             db.session.commit()
         return jsonify(lesson_id=lesson.id, completed_at=completion.completed_at.isoformat(), progress_percent=progress_for(g.user.id, section.course_id))
 
@@ -842,8 +933,7 @@ def create_app(test_config=None):
     @app.route('/api/v1/me/certificates/<course_id>/share', methods=['PUT', 'DELETE'])
     @require_user('student')
     def share_certificate(course_id):
-        enrollment = Enrollment.query.filter_by(student_id=g.user.id, course_id=course_id,
-                                                 status='active').with_for_update().first()
+        enrollment = active_enrollment(course_id, lock=True)
         if not enrollment:
             return problem(404, 'Curso ou matrícula ativa não encontrada')
         certificate = db.session.get(SharedCertificate, enrollment.id)
@@ -882,12 +972,14 @@ def create_app(test_config=None):
         enrollment = Enrollment.query.filter_by(student_id=g.user.id, course_id=course_id, status='active').first()
         if not course or not enrollment:
             return problem(404, 'Curso ou matrícula ativa não encontrada')
-        if progress_for(g.user.id, course_id) < 100:
+        if not course_lessons_completed(g.user.id, course_id):
             return problem(409, 'Conclua todas as aulas antes de emitir o certificado')
         certificate_id = uuid.uuid5(uuid.NAMESPACE_URL, f'learnplay:certificate:{g.user.id}:{course.id}').hex[:16].upper()
         student_name = html_escape(g.user.name)
         course_title = html_escape(course.title)
         issued_on = now_utc().strftime('%d/%m/%Y')
+        nonce = secrets.token_urlsafe(24)
+        g.certificate_script_nonce = nonce
         page = f'''<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Certificado LearnPlay — {course_title}</title>
@@ -899,13 +991,16 @@ def create_app(test_config=None):
 h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{font:18px/1.7 Arial,sans-serif;color:#66647a}}
 .name{{margin:30px 0 12px;font-size:clamp(32px,5vw,52px);color:#4e3ba4}}.course{{font-size:clamp(22px,3vw,34px);font-weight:700}}
 .date{{margin-top:42px;font:14px Arial,sans-serif;color:#66647a}}.id{{margin-top:12px;font:11px Arial,sans-serif;color:#89879a}}
-.print{{position:fixed;right:24px;top:24px;border:0;border-radius:10px;background:#7455e8;color:white;padding:12px 16px;font:700 14px Arial,sans-serif;cursor:pointer}}
+.print{{display:block;margin:0 0 16px auto;border:0;border-radius:10px;background:#7455e8;color:white;padding:12px 16px;min-height:44px;font:700 14px Arial,sans-serif;cursor:pointer}}
+@media(max-width:540px){{body{{padding:12px}}.sheet{{border-width:6px;padding:28px 18px}}.content{{overflow-wrap:anywhere}}.print{{width:100%}}}}
 @media print{{@page{{size:A4 landscape;margin:0}}body{{padding:0;background:white}}.sheet{{min-height:100vh;border-width:12px}}.print{{display:none}}}}
-</style></head><body><button class="print" onclick="window.print()">Imprimir / salvar em PDF</button>
+</style></head><body><button type="button" class="print" id="print-certificate">Imprimir / salvar em PDF</button>
 <main class="sheet"><div class="content"><div class="brand">LearnPlay · aprender abre caminhos</div><h1>Certificado de conclusão</h1>
 <p class="intro">Certificamos que</p><div class="name">{student_name}</div>
 <p class="intro">concluiu todas as aulas do curso</p><div class="course">{course_title}</div>
-<p class="date">Emitido em {issued_on}</p><p class="id">Identificador do certificado: LP-{certificate_id}</p></div></main></body></html>'''
+<p class="date">Emitido em {issued_on}</p><p class="id">Identificador do certificado: LP-{certificate_id}</p></div></main>
+<script nonce="{nonce}">document.getElementById('print-certificate').addEventListener('click', () => window.print());</script>
+</body></html>'''
         response = make_response(page)
         response.headers['Content-Type'] = 'text/html; charset=utf-8'
         response.headers['Cache-Control'] = 'no-store'
@@ -916,7 +1011,7 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
     @require_user('student')
     def submit_assessment(course_id, assessment_id):
         # Serialize attempts per enrollment in PostgreSQL before reading the count.
-        enrollment = Enrollment.query.filter_by(student_id=g.user.id, course_id=course_id, status='active').with_for_update().first()
+        enrollment = active_enrollment(course_id, lock=True)
         assessment = db.session.get(Assessment, assessment_id)
         if not enrollment or not assessment or assessment.course_id != course_id:
             return problem(403, 'Avaliação indisponível sem matrícula ativa')
@@ -946,17 +1041,15 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
     @require_user('instructor', 'admin')
     def create_course():
         data = request.get_json(silent=True) or {}
-        title, description = str(data.get('title', '')).strip(), str(data.get('description', '')).strip()
-        if len(title) < 4 or not description:
-            return problem(422, 'Título e descrição são obrigatórios')
-        try:
-            price = Decimal(str(data.get('price', 0))).quantize(Decimal('0.01'))
-            if price < 0:
-                raise ValueError()
-        except Exception:
-            return problem(422, 'Preço inválido')
-        course = Course(instructor_id=g.user.id, title=title, description=description, price=price,
-                        category=str(data.get('category', 'Geral'))[:60], level=str(data.get('level', 'Iniciante'))[:30], status='draft')
+        course = Course(
+            instructor_id=g.user.id,
+            title=validated_text(data.get('title'), 'Título', 4, 140),
+            description=validated_text(data.get('description'), 'Descrição', 1, 20000),
+            price=validated_price(data.get('price', 0)),
+            category=validated_text(data.get('category', 'Geral'), 'Categoria', 1, 60),
+            level=validated_text(data.get('level', 'Iniciante'), 'Nível', 1, 30),
+            status='draft',
+        )
         db.session.add(course)
         db.session.flush()
         section = Section(course_id=course.id, title='Comece por aqui', position=1)
@@ -973,16 +1066,14 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
         if not course or (g.user.role != 'admin' and course.instructor_id != g.user.id):
             return problem(404, 'Curso não encontrado')
         data = request.get_json(silent=True) or {}
-        for field in ('title', 'description', 'category', 'level'):
+        for field, label, bounds in (
+            ('title', 'Título', (4, 140)), ('description', 'Descrição', (1, 20000)),
+            ('category', 'Categoria', (1, 60)), ('level', 'Nível', (1, 30)),
+        ):
             if field in data:
-                setattr(course, field, str(data[field]).strip())
+                setattr(course, field, validated_text(data[field], label, *bounds))
         if 'price' in data:
-            try:
-                course.price = Decimal(str(data['price'])).quantize(Decimal('0.01'))
-                if course.price < 0:
-                    raise ValueError()
-            except Exception:
-                return problem(422, 'Preço inválido')
+            course.price = validated_price(data['price'])
         if 'status' in data:
             if data['status'] not in ('draft', 'published', 'archived'):
                 return problem(422, 'Estado inválido')
@@ -999,18 +1090,20 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
         if not course or (g.user.role != 'admin' and course.instructor_id != g.user.id):
             return problem(404, 'Curso não encontrado')
         data = request.get_json(silent=True) or {}
-        title = str(data.get('title', '')).strip()
-        if len(title) < 3:
-            return problem(422, 'Título da aula obrigatório')
+        title = validated_text(data.get('title'), 'Título da aula', 3, 140)
+        description = validated_text(data.get('description', ''), 'Descrição da aula', 0, 20000)
+        duration = validated_integer(data.get('duration_seconds', 600), 'Duração em segundos', 60, 14400)
+        status = data.get('status', 'draft')
+        if status not in ('draft', 'published'):
+            return problem(422, 'Estado inválido')
         section = Section.query.filter_by(course_id=course.id).order_by(Section.position).first()
         if not section:
             section = Section(course_id=course.id, title='Conteúdo do curso', position=1)
             db.session.add(section)
             db.session.flush()
         position = (db.session.query(func.max(Lesson.position)).filter_by(section_id=section.id).scalar() or 0) + 1
-        lesson = Lesson(section_id=section.id, title=title, description=str(data.get('description', '')).strip(),
-                        duration_seconds=max(60, min(int(data.get('duration_seconds', 600)), 14400)), position=position,
-                        status='published' if data.get('status') == 'published' else 'draft')
+        lesson = Lesson(section_id=section.id, title=title, description=description,
+                        duration_seconds=duration, position=position, status=status)
         db.session.add(lesson)
         db.session.commit()
         return jsonify(lesson=lesson.public(), status=lesson.status), 201
@@ -1024,9 +1117,12 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
         if not course or not lesson or not section or section.course_id != course.id or (g.user.role != 'admin' and course.instructor_id != g.user.id):
             return problem(404, 'Aula não encontrada')
         data = request.get_json(silent=True) or {}
-        for field in ('title', 'description'):
-            if field in data:
-                setattr(lesson, field, str(data[field]).strip())
+        if 'title' in data:
+            lesson.title = validated_text(data['title'], 'Título da aula', 3, 140)
+        if 'description' in data:
+            lesson.description = validated_text(data['description'], 'Descrição da aula', 0, 20000)
+        if 'duration_seconds' in data:
+            lesson.duration_seconds = validated_integer(data['duration_seconds'], 'Duração em segundos', 60, 14400)
         if 'status' in data:
             if data['status'] not in ('draft', 'published', 'archived'):
                 return problem(422, 'Estado inválido')
@@ -1046,42 +1142,59 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
             return problem(422, 'Informe de 1 a 30 questões')
         assessment = Assessment.query.filter_by(course_id=course.id).first()
         if not assessment:
-            assessment = Assessment(course_id=course.id, title=str(data.get('title', 'Avaliação')), max_attempts=3)
+            assessment = Assessment(course_id=course.id)
             db.session.add(assessment)
-            db.session.flush()
-        assessment.title = str(data.get('title', assessment.title))[:140]
-        assessment.passing_score = max(0, min(int(data.get('passing_score', 70)), 100))
-        assessment.max_attempts = max(1, min(int(data.get('max_attempts', 3)), 10))
+        assessment.title = validated_text(data.get('title', assessment.title or 'Avaliação'), 'Título', 1, 140)
+        assessment.passing_score = validated_integer(data.get('passing_score', 70), 'Nota mínima', 0, 100)
+        assessment.max_attempts = validated_integer(data.get('max_attempts', 3), 'Tentativas', 1, 10)
+        parsed = []
+        for item in questions:
+            options = item.get('options') if isinstance(item, dict) else None
+            if not isinstance(options, list) or not 2 <= len(options) <= 10:
+                return problem(422, 'Informe de 2 a 10 alternativas por questão')
+            parsed.append((
+                validated_text(item.get('prompt'), 'Enunciado', 1, 400),
+                [validated_text(option, 'Alternativa', 1, 400) for option in options],
+                validated_integer(item.get('correct_option'), 'Alternativa correta', 0, len(options) - 1),
+            ))
+        db.session.flush()
         AssessmentQuestion.query.filter_by(assessment_id=assessment.id).delete()
-        for pos, item in enumerate(questions, 1):
-            options = item.get('options', [])
-            answer = int(item.get('correct_option', -1))
-            if not isinstance(options, list) or len(options) < 2 or not 0 <= answer < len(options):
-                db.session.rollback()
-                return problem(422, 'Questão com alternativas ou gabarito inválido')
-            db.session.add(AssessmentQuestion(assessment_id=assessment.id, prompt=str(item.get('prompt', ''))[:400], options=options, correct_option=answer, position=pos))
+        for pos, (prompt, options, answer) in enumerate(parsed, 1):
+            db.session.add(AssessmentQuestion(assessment_id=assessment.id, prompt=prompt,
+                                             options=options, correct_option=answer, position=pos))
         db.session.commit()
         return jsonify(assessment=assessment.public())
     @app.patch('/api/v1/admin/users/<user_id>')
     @require_user('admin')
     def admin_update_user(user_id):
-        user = db.session.get(User, user_id)
+        # Serialize role and status transitions before assessing the active administrator count.
+        if db.engine.dialect.name == 'postgresql':
+            db.session.execute(db.text('SELECT pg_advisory_xact_lock(274991, 2)'))
+        else:
+            db.session.execute(update(User).where(User.id == user_id).values(status=User.status))
+        actor = db.session.get(User, g.user.id, populate_existing=True)
+        if not actor or actor.role != 'admin' or actor.status != 'active':
+            return problem(403, 'Perfil sem permissão para esta operação')
+        user = db.session.get(User, user_id, populate_existing=True)
         if not user:
             return problem(404, 'Usuário não encontrado')
         data = request.get_json(silent=True) or {}
-        if 'role' in data:
-            if data['role'] not in ('student', 'instructor', 'admin'):
-                return problem(422, 'Perfil inválido')
-            user.role = data['role']
-        if 'status' in data:
-            if data['status'] not in ('active', 'suspended'):
-                return problem(422, 'Estado inválido')
-            if data['status'] == 'suspended' and user.status != 'suspended':
-                if user.id == g.user.id:
-                    return problem(409, 'Você não pode suspender a própria conta administrativa')
-                if user.role == 'admin' and User.query.filter_by(role='admin', status='active').count() <= 1:
+        role = data.get('role', user.role)
+        status = data.get('status', user.status)
+        if role not in ('student', 'instructor', 'admin'):
+            return problem(422, 'Perfil inválido')
+        if status not in ('active', 'suspended'):
+            return problem(422, 'Estado inválido')
+        if (role, status) != (user.role, user.status):
+            if user.id == actor.id:
+                return problem(409, 'Você não pode alterar o acesso da própria conta administrativa')
+            if user.role == 'admin' and user.status == 'active' and (role, status) != ('admin', 'active'):
+                if User.query.filter_by(role='admin', status='active').count() <= 1:
                     return problem(409, 'A plataforma precisa manter ao menos um administrador ativo')
-            user.status = data['status']
+            user.role, user.status = role, status
+            ServerSession.query.filter_by(user_id=user.id, revoked_at=None).update(
+                {'revoked_at': now_utc()}, synchronize_session=False,
+            )
         db.session.commit()
         return jsonify(user=user.public())
 
@@ -1093,6 +1206,8 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
             return problem(404, 'Usuário não encontrado')
         if user.role != 'student':
             return problem(409, 'Somente contas de alunos podem ser excluídas por esta ação')
+        if Course.query.filter_by(instructor_id=user.id).first():
+            return problem(409, 'Transfira os cursos vinculados antes de excluir esta conta')
 
         enrollment_ids = db.session.query(Enrollment.id).filter_by(student_id=user.id).subquery()
         SharedCertificate.query.filter(SharedCertificate.enrollment_id.in_(enrollment_ids.select())).delete(synchronize_session=False)

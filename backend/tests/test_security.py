@@ -4,9 +4,9 @@ from werkzeug.security import generate_password_hash
 from datetime import datetime, timedelta, timezone
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(database_uri, monkeypatch):
     monkeypatch.delenv('RENDER', raising=False)
-    app = create_app({'TESTING': True, 'SQLALCHEMY_DATABASE_URI': f'sqlite:///{tmp_path / "security.db"}', 'SESSION_COOKIE_SECURE': False, 'TRUST_PROXY_HOPS': 0})
+    app = create_app({'TESTING': True, 'SQLALCHEMY_DATABASE_URI': database_uri, 'SESSION_COOKIE_SECURE': False, 'TRUST_PROXY_HOPS': 0})
     with app.app_context():
         db.create_all()
         seed_demo_data()
@@ -46,14 +46,15 @@ def test_public_default_denied_when_secure(client):
     response = client.post('/api/v1/auth/login', json={'email':'admin@learnplay.local','password':'Admin123456!'}, headers={'X-CSRF-Token':token})
     assert response.status_code == 401
 
-def test_seed_production_skips_public_passwords(tmp_path, monkeypatch):
+def test_seed_production_skips_public_passwords(database_uri, monkeypatch):
     for key in ('DEMO_STUDENT_PASSWORD','DEMO_INSTRUCTOR_PASSWORD','DEMO_ADMIN_PASSWORD'):
         monkeypatch.delenv(key, raising=False)
-    app = create_app({'TESTING': True, 'SQLALCHEMY_DATABASE_URI':f'sqlite:///{tmp_path / "prod.db"}','SESSION_COOKIE_SECURE':True})
+    app = create_app({'TESTING': True, 'SQLALCHEMY_DATABASE_URI':database_uri,'SESSION_COOKIE_SECURE':True})
     with app.app_context():
         db.create_all()
         seed_demo_data()
         assert User.query.count() == 0
+        db.session.rollback()
         db.drop_all()
 
 
