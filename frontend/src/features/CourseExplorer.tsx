@@ -50,7 +50,7 @@ export function CourseExplorer(props: Props) {
         const saved = props.favorites.some(item => item.id === course.id);
         const active = props.enrollments.find(item => item.course_id === course.id && item.status === 'active');
         return <article className="card" key={course.id}>
-          <button className={`cover ${course.cover_color}`} onClick={() => props.open(course.id)} aria-label={`Ver curso: ${course.title}`}>
+          <button className={`cover ${course.cover_color}`} onClick={() => props.open(course.id)} aria-label={`${course.category} ${course.level} · Ver curso: ${course.title}`}>
             <small>{course.category}</small><b aria-hidden="true">{glyph(course.cover_color)}</b><span>{course.level}</span>
           </button>
           <div className="cardbody">

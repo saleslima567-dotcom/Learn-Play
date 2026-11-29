@@ -1,6 +1,5 @@
 // TypeScript / frontend/src/main.tsx / React 19 + Vite 8 / LearnPlay web client
-import React,{useEffect,useState}from'react';import{createRoot}from'react-dom/client';import{ArrowRight,GraduationCap,LogOut,Moon,Play,Search,Sun,X}from'lucide-react';import { Detail, Favorites, InfoPage, Mine } from './components/CatalogPages';
-import { Dialog } from 'radix-ui';
+import React,{lazy,Suspense,useEffect,useState}from'react';import{createRoot}from'react-dom/client';import{ArrowRight,GraduationCap,LogOut,Moon,Play,Search,Sun}from'lucide-react';import { Detail, Favorites, InfoPage, Mine } from './components/CatalogPages';
 import { WeeklyMission } from './features/WeeklyMission';
 import type { U, L, A, C, E, AssessmentResult } from './model';
 import { PaymentCheckout, readPaymentEnrollment } from './features/PaymentCheckout';
@@ -14,14 +13,12 @@ import { useScrollReveal } from './motion/useScrollReveal';
 import { motion, useReducedMotion } from 'motion/react';
 import { Toaster, toast } from 'sonner';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import'./index.css';import'./features/learning-experience.css';import'./style.css';import'./design-refresh.css';import'./motion.css';
 import './features/trails.css';
+const Auth = lazy(() => import('./features/Auth'));
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1, refetchOnWindowFocus: false } } });
 let csrf='';
-async function api<T>(path:string,init:RequestInit={},csrfRetry=false):Promise<T>{const h=new Headers(init.headers);if(init.body)h.set('Content-Type','application/json');const mutating=['POST','PUT','PATCH','DELETE'].includes((init.method||'GET').toUpperCase());if(mutating){if(!csrf)csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;h.set('X-CSRF-Token',csrf)}const r=await fetch(path,{...init,headers:h,credentials:'include'});if(r.status===204)return undefined as T;const d=await r.json().catch(()=>({}));if(!r.ok&&r.status===403&&mutating&&!csrfRetry&&/csrf/i.test(d.detail||'')){csrf='';csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;return api<T>(path,init,true)}if(!r.ok)throw Error(d.detail||`Erro ${r.status}`);return d}
+async function api<T>(path:string,init:RequestInit={},csrfRetry=false):Promise<T>{const h=new Headers(init.headers);if(init.body)h.set('Content-Type','application/json');const mutating=['POST','PUT','PATCH','DELETE'].includes((init.method||'GET').toUpperCase());if(mutating){if(!csrf)csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;h.set('X-CSRF-Token',csrf)}const r=await fetch(path,{...init,headers:h,credentials:'include'});if(r.status===204)return undefined as T;const d=await r.json().catch(()=>({}));if(!r.ok&&r.status===403&&mutating&&!csrfRetry&&/csrf/i.test(d.detail||'')){csrf='';csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;return api<T>(path,init,true)}if(r.status===401&&!path.startsWith('/api/v1/auth/')) window.dispatchEvent(new Event('learnplay-session-ended'));if(!r.ok)throw Error(d.detail||`Erro ${r.status}`);return d}
 const initialView = () => readPaymentEnrollment() ? 'payment' : readDiscoveryPage();
 const cats=['Todos','Programação','Design','Tecnologia','Negócios'];
 function App(){const queryClient = useQueryClient();const[user,SUser]=useState<U|null>(null),[enrollments,SE]=useState<E[]>([]),[favorites,SFav]=useState<C[]>([]),[course,SActive]=useState<C|null>(null),[cat,SCat]=useState(''),[level,setLevel]=useState(''),[search,SS]=useState(''),[view,setView]=useState<string>(initialView),[selectedLesson,setSelectedLesson]=useState<string>(),[modal,SM]=useState(''),[loading,SL]=useState(true),[drawer,SD]=useState(false),[theme,STheme]=useState<'light'|'dark'>(()=>{try{return localStorage.getItem('learnplay-theme')==='dark'?'dark':'light'}catch{return'light'}});useEffect(()=>{document.documentElement.dataset.theme=theme;document.documentElement.classList.toggle('dark',theme==='dark');document.documentElement.style.colorScheme=theme;try{localStorage.setItem('learnplay-theme',theme)}catch{}},[theme]);const note=(message:string)=>toast(message,{duration:4500});const reduceMotion=useReducedMotion();
@@ -78,6 +75,21 @@ useEffect(() => {
 }, []);
 const courseQuery=useQuery({queryKey:['catalog','courses',user?.id??'public'],queryFn:async()=> (await api<{items:C[]}>('/api/v1/courses')).items});const courses=courseQuery.data??[];
 async function refresh(){await queryClient.invalidateQueries({queryKey:['catalog','courses']});if(user)SE((await api<{items:E[]}>('/api/v1/me/enrollments')).items)}useEffect(()=>{void(async()=>{try{csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;const me=await api<{user:U}>('/api/v1/me').catch(()=>null);if(me)SUser(me.user);await queryClient.invalidateQueries({queryKey:['catalog','courses']})}catch(e){note((e as Error).message)}finally{SL(false)}})()},[]);useEffect(()=>{if(user){void api<{items:E[]}>('/api/v1/me/enrollments').then(x=>SE(x.items)).catch(e=>note(e.message));if(user.role==='student')void api<{items:C[]}>('/api/v1/me/favorites').then(x=>SFav(x.items)).catch(e=>note(e.message));else SFav([])}else{SE([]);SFav([])}},[user]);
+useEffect(() => {
+  if (!user) return;
+  const endSession = () => {
+    csrf = '';
+    SUser(null);
+    SE([]);
+    SFav([]);
+    SActive(null);
+    SD(false);
+    setView(initialView());
+    toast('Sua sessão terminou. Entre novamente para continuar.');
+  };
+  window.addEventListener('learnplay-session-ended', endSession);
+  return () => window.removeEventListener('learnplay-session-ended', endSession);
+}, [user]);
 const pendingResume = React.useRef(Promise.resolve());
 const startAfterAuth = React.useRef<C | null>(null);
 const enrolling = React.useRef(false);
@@ -143,7 +155,7 @@ async function join(c: C, start = false) {
     enrolling.current = false;
   }
 }
-async function learn(c:C, requestedLessonId?:string){try{await pendingResume.current;const d=await api<{items:{lessons:L[]}[];progress_percent:number}>(`/api/v1/courses/${c.id}/lessons`),detail=await api<C>(`/api/v1/courses/${c.id}`),resume=await api<{lesson_id:string|null}>(`/api/v1/me/resume/${c.id}`);detail.lessons=d.items.flatMap(x=>x.lessons);detail.resume_lesson_id=requestedLessonId ?? resume.lesson_id;SActive(detail);SV('learn')}catch(e){note((e as Error).message)}}async function toggleFavorite(c:C){if(!user){SM('login');note('entre para salvar cursos favoritos.');return}if(user.role!=='student'){note('favoritos estão disponíveis para alunos.');return}const exists=favorites.some(x=>x.id===c.id);try{if(exists){await api(`/api/v1/me/favorites/${c.id}`,{method:'DELETE'});SFav(favorites.filter(x=>x.id!==c.id));note('curso removido dos favoritos.')}else{await api(`/api/v1/me/favorites/${c.id}`,{method:'POST'});SFav([c,...favorites]);note('curso salvo nos favoritos.')}}catch(e){note((e as Error).message)}}async function logout(){await pendingResume.current;await api('/api/v1/auth/logout',{method:'POST'});csrf='';SUser(null);SFav([]);SActive(null);SV('home');note('sessão encerrada')}
+async function learn(c:C, requestedLessonId?:string){try{await pendingResume.current;const d=await api<{items:{lessons:L[]}[];progress_percent:number}>(`/api/v1/courses/${c.id}/lessons`),detail=await api<C>(`/api/v1/courses/${c.id}`),resume=await api<{lesson_id:string|null}>(`/api/v1/me/resume/${c.id}`);detail.lessons=d.items.flatMap(x=>x.lessons);detail.resume_lesson_id=requestedLessonId ?? resume.lesson_id;SActive(detail);SV('learn')}catch(e){note((e as Error).message)}}async function toggleFavorite(c:C){if(!user){SM('login');note('entre para salvar cursos favoritos.');return}if(user.role!=='student'){note('favoritos estão disponíveis para alunos.');return}const exists=favorites.some(x=>x.id===c.id);try{if(exists){await api(`/api/v1/me/favorites/${c.id}`,{method:'DELETE'});SFav(favorites.filter(x=>x.id!==c.id));note('curso removido dos favoritos.')}else{await api(`/api/v1/me/favorites/${c.id}`,{method:'POST'});SFav([c,...favorites]);note('curso salvo nos favoritos.')}}catch(e){note((e as Error).message)}}async function logout(){await pendingResume.current;try{await api('/api/v1/auth/logout',{method:'POST'})}catch(error){if((error as Error).message!=='Autenticação necessária'){note((error as Error).message);return}}csrf='';SUser(null);SFav([]);SActive(null);SV('home');note('sessão encerrada')}
 const paymentEnrollmentId = view === 'payment' ? readPaymentEnrollment() : null;
 return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><header onKeyDown={event => {
   if (event.key === 'Escape' && drawer && !modal) {
@@ -189,7 +201,7 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
 <CourseExplorer courses={courses} favorites={favorites} enrollments={enrollments} category={cat} level={level} search={search}
   setCategory={SCat} setLevel={setLevel} setSearch={SS} open={open} learn={learn} toggle={toggleFavorite}
   pending={courseQuery.isPending} failed={courseQuery.isError} retry={()=>void courseQuery.refetch()}/>
-<section className="banner" data-reveal><i><GraduationCap/></i><div><b>ensina algo que você domina?</b><small>compartilhe sua experiência com quem quer aprender.</small></div><button onClick={()=>user?.role==='instructor'?SV('teacher'):SM('register')}>conheça a área de ensino　→</button></section></main><footer><b className="footbrand">▣ LearnPlay</b><small>© 2026 LearnPlay · aprender abre caminhos</small><div className="footer-links"><button onClick={()=>{SActive(null);SV('home')}}>cursos</button><button onClick={()=>SV('about')}>sobre</button><button onClick={()=>SV('help')}>ajuda</button></div></footer></>}</motion.div>{modal&&<Auth mode={modal} close={()=>{startAfterAuth.current=null;SM('')}} submit={auth} setMode={SM}/>}</div>}
+<section className="banner" data-reveal><i><GraduationCap/></i><div><b>ensina algo que você domina?</b><small>compartilhe sua experiência com quem quer aprender.</small></div><button onClick={()=>user?.role==='instructor'?SV('teacher'):SM('register')}>conheça a área de ensino　→</button></section></main><footer><b className="footbrand">▣ LearnPlay</b><small>© 2026 LearnPlay · aprender abre caminhos</small><div className="footer-links"><button onClick={()=>{SActive(null);SV('home')}}>cursos</button><button onClick={()=>SV('about')}>sobre</button><button onClick={()=>SV('help')}>ajuda</button></div></footer></>}</motion.div>{modal&&<Suspense fallback={<p className="auth-loading" role="status">Abrindo acesso…</p>}><Auth mode={modal} close={()=>{startAfterAuth.current=null;SM('')}} submit={auth} setMode={SM}/></Suspense>}</div>}
 type LearnProps = {
   course: C; remember: (courseId: string, lesson: L) => void;
   back: () => void; done: (lesson: L) => void;
@@ -308,56 +320,8 @@ function Learn({ course, remember, back, done, quiz }: LearnProps) {
   </main>;
 }
 
-function Teacher({note}:{note:(s:string)=>void}){const queryClient=useQueryClient();const[items,SI]=useState<C[]>([]),[f,SF]=useState({title:'',description:'',category:'Programação',level:'Iniciante',price:'0'});useEffect(()=>{void api<{items:C[]}>('/api/v1/instructor/courses').then(x=>SI(x.items)).catch(e=>note(e.message))},[]);async function create(e:React.FormEvent){e.preventDefault();try{const r=await api<{course:C}>('/api/v1/instructor/courses',{method:'POST',body:JSON.stringify({...f,price:Number(f.price)})});SI([r.course,...items]);SF({...f,title:'',description:''});note('rascunho criado. inclua e publique ao menos uma aula para publicar o curso.')}catch(x){note((x as Error).message)}}async function addLesson(c:C){const title=prompt('Título da nova aula');if(!title)return;try{await api(`/api/v1/instructor/courses/${c.id}/lessons`,{method:'POST',body:JSON.stringify({title,description:'Aula criada pelo professor',duration_seconds:600,status:'published'})});note('aula adicionada e publicada.');SI((await api<{items:C[]}>('/api/v1/instructor/courses')).items)}catch(x){note((x as Error).message)}}async function saveQuiz(c:C){try{await api(`/api/v1/instructor/courses/${c.id}/assessment`,{method:'PUT',body:JSON.stringify({title:'Avaliação do curso',passing_score:70,max_attempts:3,questions:[{prompt:'Qual a melhor maneira de consolidar o conteúdo?',options:['Praticar em um projeto','Pular as aulas'],correct_option:0}]})});note('avaliação demonstrativa configurada.')}catch(x){note((x as Error).message)}}async function publish(c:C){try{await api(`/api/v1/instructor/courses/${c.id}`,{method:'PATCH',body:JSON.stringify({status:'published'})});note('curso publicado no catálogo.');await queryClient.invalidateQueries({queryKey:['catalog','courses']});SI((await api<{items:C[]}>('/api/v1/instructor/courses')).items)}catch(x){note((x as Error).message)}}return <main className="dash"><small className="eyebrow">painel do professor</small><h1>compartilhe o que <em>você sabe.</em></h1><div className="panels"><form className="panel" onSubmit={create}><h2>novo curso</h2><label>título<input required minLength={4} value={f.title} onChange={e=>SF({...f,title:e.target.value})}/></label><label>descrição<textarea required value={f.description} onChange={e=>SF({...f,description:e.target.value})}/></label><label>categoria<select value={f.category} onChange={e=>SF({...f,category:e.target.value})}>{cats.slice(1).map(x=><option key={x}>{x}</option>)}</select></label><label>nível<select value={f.level} onChange={e=>SF({...f,level:e.target.value})}>{['Iniciante','Intermediário','Avançado','Todos os níveis'].map(x=><option key={x}>{x}</option>)}</select></label><label>preço em reais<input type="number" min="0" step=".01" value={f.price} onChange={e=>SF({...f,price:e.target.value})}/></label><button className="primary wide">criar rascunho →</button></form><section className="panel"><h2>seus cursos · {items.length}</h2>{items.map(c=><div className="row" key={c.id}><b>{c.title}</b><small>{c.status} · {c.lesson_count} aulas</small><div className="rowactions"><button onClick={()=>void addLesson(c)}>+ aula</button><button onClick={()=>void saveQuiz(c)}>avaliação</button><button onClick={()=>void publish(c)}>publicar</button></div></div>)}</section></div></main>}
+function Teacher({note}:{note:(s:string)=>void}){const queryClient=useQueryClient();const[items,SI]=useState<C[]>([]),[f,SF]=useState({title:'',description:'',category:'Programação',level:'Iniciante',price:'0'});useEffect(()=>{void api<{items:C[]}>('/api/v1/instructor/courses').then(x=>SI(x.items)).catch(e=>note(e.message))},[]);async function create(e:React.FormEvent){e.preventDefault();try{const r=await api<{course:C}>('/api/v1/instructor/courses',{method:'POST',body:JSON.stringify({...f,price:Number(f.price)})});SI([r.course,...items]);SF({...f,title:'',description:''});note('rascunho criado. inclua e publique ao menos uma aula para publicar o curso.')}catch(x){note((x as Error).message)}}async function addLesson(c:C){const title=prompt('Título da nova aula');if(!title)return;try{await api(`/api/v1/instructor/courses/${c.id}/lessons`,{method:'POST',body:JSON.stringify({title,description:'Aula criada pelo professor',duration_seconds:600,status:'published'})});note('aula adicionada e publicada.');SI((await api<{items:C[]}>('/api/v1/instructor/courses')).items)}catch(x){note((x as Error).message)}}async function saveQuiz(c:C){try{await api(`/api/v1/instructor/courses/${c.id}/assessment`,{method:'PUT',body:JSON.stringify({title:'Avaliação do curso',passing_score:70,max_attempts:3,questions:[{prompt:'Qual a melhor maneira de consolidar o conteúdo?',options:['Praticar em um projeto','Pular as aulas'],correct_option:0}]})});note('avaliação demonstrativa configurada.')}catch(x){note((x as Error).message)}}async function publish(c:C){try{await api(`/api/v1/instructor/courses/${c.id}`,{method:'PATCH',body:JSON.stringify({status:'published'})});note('curso publicado no catálogo.');await queryClient.invalidateQueries({queryKey:['catalog','courses']});SI((await api<{items:C[]}>('/api/v1/instructor/courses')).items)}catch(x){note((x as Error).message)}}return <main className="dash"><small className="eyebrow">painel do professor</small><h1>compartilhe o que <em>você sabe.</em></h1><div className="panels"><form className="panel" onSubmit={create}><h2>novo curso</h2><label>título<input required minLength={4} maxLength={140} value={f.title} onChange={e=>SF({...f,title:e.target.value})}/></label><label>descrição<textarea required maxLength={20000} value={f.description} onChange={e=>SF({...f,description:e.target.value})}/></label><label>categoria<select value={f.category} onChange={e=>SF({...f,category:e.target.value})}>{cats.slice(1).map(x=><option key={x}>{x}</option>)}</select></label><label>nível<select value={f.level} onChange={e=>SF({...f,level:e.target.value})}>{['Iniciante','Intermediário','Avançado','Todos os níveis'].map(x=><option key={x}>{x}</option>)}</select></label><label>preço em reais<input type="number" min="0" max="99999999.99" step=".01" value={f.price} onChange={e=>SF({...f,price:e.target.value})}/></label><button className="primary wide">criar rascunho →</button></form><section className="panel"><h2>seus cursos · {items.length}</h2>{items.map(c=><div className="row" key={c.id}><b>{c.title}</b><small>{c.status} · {c.lesson_count} aulas</small><div className="rowactions"><button onClick={()=>void addLesson(c)}>+ aula</button><button onClick={()=>void saveQuiz(c)}>avaliação</button><button onClick={()=>void publish(c)}>publicar</button></div></div>)}</section></div></main>}
 function Admin({note,currentUserId}:{note:(s:string)=>void;currentUserId:string}){const[items,SI]=useState<U[]>([]),[query,SQ]=useState('');async function load(){SI((await api<{items:U[]}>('/api/v1/admin/users')).items)}useEffect(()=>{void load().catch(e=>note(e.message))},[]);async function role(u:U,r:string){try{await api(`/api/v1/admin/users/${u.id}`,{method:'PATCH',body:JSON.stringify({role:r})});await load();note('perfil atualizado.')}catch(e){note((e as Error).message)}}async function toggleStatus(u:U){try{await api(`/api/v1/admin/users/${u.id}`,{method:'PATCH',body:JSON.stringify({status:u.status==='active'?'suspended':'active'})});await load();note(u.status==='active'?'acesso suspenso.':'acesso reativado.')}catch(e){note((e as Error).message)}}async function removeStudent(u:U){if(u.role!=='student')return;if(!window.confirm(`Excluir permanentemente o aluno ${u.name} (${u.email})? Matrículas, favoritos e progresso também serão apagados.`))return;try{await api(`/api/v1/admin/users/${u.id}`,{method:'DELETE'});await load();note('aluno excluído do site e do banco de dados.')}catch(e){note((e as Error).message)}}const visible=items.filter(u=>`${u.name} ${u.email} ${u.role} ${u.status}`.toLowerCase().includes(query.trim().toLowerCase()));return <main className="dash"><small className="eyebrow">área administrativa</small><h1>visão geral da <em>plataforma.</em></h1><section className="panel"><h2>usuários · {items.length}</h2><div className="admin-tools"><label className="search"><Search size={15}/><input aria-label="Buscar por nome, e-mail, perfil ou estado" value={query} onChange={e=>SQ(e.target.value)} placeholder="buscar nome, e-mail ou perfil"/></label><small>{visible.length} encontrados</small></div>{visible.length?visible.map(u=><div className="row adminrow" key={u.id}><b>{u.name}<small>{u.email} · {u.status==='active'?'ativo':'suspenso'}</small></b><div className="admin-actions"><select aria-label={`Perfil de ${u.name}`} disabled={u.id===currentUserId} value={u.role} onChange={e=>void role(u,e.target.value)}><option value="student">aluno</option><option value="instructor">professor</option><option value="admin">administrador</option></select><button className="status-action" disabled={u.id===currentUserId} onClick={()=>void toggleStatus(u)}>{u.status==='active'?'suspender':'reativar'}</button>{u.role==='student'&&<button className="delete-action" onClick={()=>void removeStudent(u)}>excluir</button>}</div></div>):<p className="empty">nenhum usuário corresponde à busca.</p>}</section></main>}
-const authSchema=z.object({name:z.string().optional(),email:z.email('Informe um e-mail válido.'),password:z.string().min(10,'A senha precisa ter ao menos 10 caracteres.')});
-type AuthFields=z.infer<typeof authSchema>;
-function Auth({mode,close,submit,setMode}:{mode:string;close:()=>void;submit:(e:string,p:string,n?:string)=>Promise<void>;setMode:(s:string)=>void}){
-  const opener = React.useRef<HTMLElement | null>(null);
-  const{register,handleSubmit,setFocus,setError,clearErrors,formState:{errors,isSubmitting}}=useForm<AuthFields>({resolver:zodResolver(authSchema),defaultValues:{name:'',email:'',password:''}});
-  useEffect(() => {
-    clearErrors();
-    setFocus(mode === 'register' ? 'name' : 'email');
-  }, [mode, clearErrors, setFocus]);
-  const go=async(values:AuthFields)=>{
-    if(mode==='register'&&(!values.name||values.name.trim().length<2)){
-      setError('name',{message:'Informe seu nome com pelo menos 2 caracteres.'});return;
-    }
-    try{await submit(values.email,values.password,mode==='register'?values.name:undefined)}
-    catch(x){setError('root',{message:(x as Error).message})}
-  };
-  return <Dialog.Root open onOpenChange={open => { if (!open) close(); }}>
-    <Dialog.Portal><Dialog.Overlay className="veil" onClick={event => {
-      if (event.target === event.currentTarget) close();
-    }}><Dialog.Content className="modal"
-      onOpenAutoFocus={event => {
-        event.preventDefault();
-        opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        setFocus(mode === 'register' ? 'name' : 'email');
-      }}
-      onCloseAutoFocus={event => {
-        event.preventDefault();
-        const trigger = opener.current;
-        const target = trigger?.isConnected && trigger.getClientRects().length ? trigger : document.querySelector<HTMLElement>('header .brand');
-        target?.focus();
-      }}>
-    <button className="close" type="button" aria-label="Fechar" onClick={close}><X/></button><i><GraduationCap/></i>
-    <small className="eyebrow">sua próxima conquista começa aqui</small>
-    <Dialog.Title>{mode==='login'?'bem-vindo de volta.':'crie sua conta.'}</Dialog.Title>
-    <Dialog.Description>aprenda no seu ritmo com a LearnPlay.</Dialog.Description>
-    <form noValidate onSubmit={handleSubmit(go)}>
-      {mode==='register'&&<label>nome<input required minLength={2} autoComplete="name" aria-invalid={!!errors.name} {...register('name')}/>{errors.name&&<small className="error" role="alert">{errors.name.message}</small>}</label>}
-      <label>e-mail<input required type="email" autoComplete="email" aria-invalid={!!errors.email} {...register('email')}/>{errors.email&&<small className="error" role="alert">{errors.email.message}</small>}</label>
-      <label>senha<input required minLength={10} type="password" autoComplete={mode==='login'?'current-password':'new-password'} aria-invalid={!!errors.password} {...register('password')}/>{errors.password&&<small className="error" role="alert">{errors.password.message}</small>}</label>
-      {errors.root&&<small className="error" role="alert">{errors.root.message}</small>}
-      <button className="primary wide" disabled={isSubmitting}>{isSubmitting?'aguarde...':mode==='login'?'entrar':'criar minha conta'}　→</button>
-    </form>
-    <small className="switch">{mode==='login'?'ainda não tem conta?':'já tem conta?'} <button type="button" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'crie agora':'entrar'}</button></small>
-    {['localhost','127.0.0.1'].includes(window.location.hostname)&&<div className="demo"><b>contas para teste local</b><span>aluno: aluna@learnplay.local · Aluno12345!</span><span>professor: professor@learnplay.local · Professor123!</span><span>admin: admin@learnplay.local · Admin123456!</span></div>}
-  </Dialog.Content></Dialog.Overlay></Dialog.Portal>
-  </Dialog.Root>
-}
-
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><App/></QueryClientProvider>);
 
 

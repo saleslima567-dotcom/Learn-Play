@@ -571,3 +571,21 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 @media (prefers-reduced-motion:reduce) {
   .cardfoot .card-actions > button:hover { transform: none; }
 }
+
+.veil {
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(12px, 5vw, 24px);
+  overflow: auto;
+}
+.veil .modal {
+  max-width: 100%;
+  min-width: 0;
+  max-height: calc(100dvh - 2 * clamp(12px, 5vw, 24px));
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+.modal .demo, .modal .switch { overflow-wrap: anywhere; }
+.modal .error { color: #922f35; background: #fff0ef; }
+:root[data-theme="dark"] .modal .error { color: #ffd0d2; background: #472129; }
+.panel label, .learnlayout > aside > b { color: var(--muted); }
+.auth-loading { position: fixed; inset: auto 16px 16px; z-index: 20; color: var(--ink); }

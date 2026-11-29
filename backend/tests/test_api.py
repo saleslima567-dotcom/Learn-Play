@@ -4,8 +4,8 @@ from learnplay.app import create_app, db, User, Course, Section, Lesson, Enrollm
 
 
 @pytest.fixture()
-def client(tmp_path):
-    app = create_app({'TESTING': True, 'SQLALCHEMY_DATABASE_URI': f'sqlite:///{tmp_path / "test.db"}', 'SESSION_COOKIE_SECURE': False})
+def client(database_uri):
+    app = create_app({'TESTING': True, 'SQLALCHEMY_DATABASE_URI': database_uri, 'SESSION_COOKIE_SECURE': False})
     with app.app_context():
         db.create_all()
         seed_demo_data()
@@ -295,3 +295,70 @@ def test_instructor_can_author_lessons_assessment_and_publish(client):
     published = client.patch(f"/api/v1/instructor/courses/{course['id']}", json={'status': 'published'}, headers={'X-CSRF-Token': token})
     assert published.status_code == 200
     assert client.get(f"/api/v1/courses/{course['id']}").json['lesson_count'] == 1
+
+
+def test_refreshing_csrf_for_a_second_tab_preserves_the_current_token(client):
+    token = login(client, 'aluna@learnplay.local', 'Aluno12345!')
+    assert csrf(client) == token
+    assert csrf(client) == token
+    assert client.post('/api/v1/auth/logout', headers={'X-CSRF-Token': token}).status_code == 204
+    assert client.get('/api/v1/me').status_code == 401
+
+
+def test_admin_role_and_status_changes_require_fresh_login(client):
+    admin_token = login(client, 'admin@learnplay.local', 'Admin123456!')
+    admin_headers = {'X-CSRF-Token': admin_token}
+    me = client.get('/api/v1/me').json['user']
+    assert client.patch(f"/api/v1/admin/users/{me['id']}", json={'role': 'student'},
+                        headers=admin_headers).status_code == 409
+    student = client.application.test_client()
+    login(student, 'aluna@learnplay.local', 'Aluno12345!')
+    student_id = student.get('/api/v1/me').json['user']['id']
+    path = f'/api/v1/admin/users/{student_id}'
+    assert client.patch(path, json={'role': 'instructor'}, headers=admin_headers).status_code == 200
+    assert student.get('/api/v1/me').status_code == 401
+    login(student, 'aluna@learnplay.local', 'Aluno12345!')
+    assert student.get('/api/v1/instructor/courses').status_code == 200
+    assert client.patch(path, json={'status': 'suspended'}, headers=admin_headers).status_code == 200
+    assert student.get('/api/v1/me').status_code == 401
+    assert client.patch(path, json={'status': 'active'}, headers=admin_headers).status_code == 200
+    assert student.get('/api/v1/me').status_code == 401
+
+
+def test_course_edit_validates_fields_without_saving_partial_changes(client):
+    headers = {'X-CSRF-Token': login(client, 'professor@learnplay.local', 'Professor123!')}
+    courses = client.get('/api/v1/instructor/courses').json['items']
+    course = courses[0]
+    path = f"/api/v1/instructor/courses/{course['id']}"
+    response = client.patch(path, json={'title': 'Novo título', 'price': '100000000.00'}, headers=headers)
+    assert response.status_code == 422
+    unchanged = client.get('/api/v1/instructor/courses').json['items']
+    assert next(c for c in unchanged if c['id'] == course['id'])['title'] == course['title']
+    response = client.post(path + '/lessons', json={'title': 'Aula regular', 'duration_seconds': '5 min'}, headers=headers)
+    assert response.status_code == 422
+
+
+def test_course_completion_notification_is_unique_after_adding_a_lesson(client):
+    student_headers = {'X-CSRF-Token': login(client, 'aluna@learnplay.local', 'Aluno12345!')}
+    teacher = client.application.test_client()
+    teacher_headers = {'X-CSRF-Token': login(teacher, 'professor@learnplay.local', 'Professor123!')}
+    free = next(course for course in client.get('/api/v1/courses').json['items'] if not course['price'])
+    course_id = free['id']
+    student_id = client.get('/api/v1/me').json['user']['id']
+    assert client.post(f'/api/v1/courses/{course_id}/enrollments', headers=student_headers).status_code == 201
+    sections = client.get(f'/api/v1/courses/{course_id}/lessons').json['items']
+    for section in sections:
+        for lesson in section['lessons']:
+            response = client.put(f"/api/v1/lessons/{lesson['id']}/completion", headers=student_headers)
+            assert response.status_code == 200
+    extra = teacher.post(f'/api/v1/instructor/courses/{course_id}/lessons',
+                         json={'title': 'Revisão complementar', 'status': 'published'}, headers=teacher_headers)
+    assert extra.status_code == 201
+    assert client.get(f'/api/v1/me/certificates/{course_id}').status_code == 409
+    assert client.put(f"/api/v1/lessons/{extra.json['lesson']['id']}/completion",
+                      headers=student_headers).json['progress_percent'] == 100
+    certificate = client.get(f'/api/v1/me/certificates/{course_id}')
+    assert certificate.status_code == 200
+    assert "script-src 'self' 'nonce-" in certificate.headers['Content-Security-Policy']
+    with client.application.app_context():
+        assert NotificationOutbox.query.filter_by(event_key=f'course-complete:{student_id}:{course_id}').count() == 1
