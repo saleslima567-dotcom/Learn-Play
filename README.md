@@ -39,7 +39,7 @@ Pagamentos, reprodução de vídeo e notificações externas são demonstrativos
 - **Meus cursos** mostra a última aula acessada, o percentual de conclusão e um gráfico de progresso das matrículas ativas. O aluno pode retomar o curso ou revisar aulas concluídas.
 - **Python do zero ao primeiro projeto** traz aulas escritas organizadas em módulos, exercícios com feedback, um resumo para baixar e o código do projeto de lista de tarefas (`tarefas.py`).
 - **Avaliações** têm limite de tentativas e correção na API. Nos cursos com projeto, o aluno que conclui as aulas pode registrar em caráter privado o link da sua entrega.
-- **Certificados** ficam disponíveis após a conclusão das aulas. O aluno pode gerar um link público de verificação e revogar o compartilhamento.
+- **Certificados** podem ser emitidos após concluir todas as aulas. Em **Meus cursos**, selecione **Ver conclusão** e clique em **Emitir certificado**. O aluno também pode gerar um link público de verificação e revogar o compartilhamento.
 - **Interface** responsiva, com temas claro e escuro, foco visível e respeito à preferência por movimento reduzido.
 
 ### Matrícula e pagamento simulado
