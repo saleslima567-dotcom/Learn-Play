@@ -589,3 +589,13 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 :root[data-theme="dark"] .modal .error { color: #ffd0d2; background: #472129; }
 .panel label, .learnlayout > aside > b { color: var(--muted); }
 .auth-loading { position: fixed; inset: auto 16px 16px; z-index: 20; color: var(--ink); }
+
+.auth-reset-link { min-height: 44px; color: var(--purple); }
+.password-reset-page { margin: 0 auto; padding: clamp(20px, 7vw, 64px) 16px; max-width: 510px; }
+.password-reset-page .panel { padding: clamp(18px, 5vw, 32px); color: var(--ink); }
+.password-reset-page h1 { margin: 8px 0 10px; font-size: clamp(25px, 6vw, 36px); }
+.password-reset-page p { font-size: .95rem; color: var(--muted); }
+.password-reset-page input { min-height: 44px; font-size: 1rem; }
+.password-reset-page a { display: inline-flex; align-items: center; min-height: 44px; }
+.password-reset-page form > a { margin-top: 8px; color: var(--purple); }
+.password-reset-page .reset-error { color: var(--purple); font-weight: 650; }

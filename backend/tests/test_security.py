@@ -73,3 +73,83 @@ def test_existing_demo_admin_rotates_only_insecure_password(client, monkeypatch)
         first_hash = admin.password_hash
         revoke_insecure_demo_sessions()
         assert admin.password_hash == first_hash
+
+
+@pytest.fixture
+def reset_client(client, monkeypatch):
+    from importlib import import_module
+    module = import_module('learnplay.app')
+    sent = []
+    monkeypatch.setattr(module, 'send_reset_email', lambda *args: sent.append(args))
+    client.application.config.update(
+        BREVO_API_KEY='mock-key', PASSWORD_RESET_FROM_EMAIL='test@example.com',
+        PUBLIC_APP_ORIGIN='https://learnplay.example',
+    )
+    return client, sent
+
+
+def reset_post(client, action, data, buffered=True):
+    return client.post(f'/api/v1/auth/password-reset/{action}', json=data,
+                       headers={'X-CSRF-Token': csrf(client)}, buffered=buffered)
+
+
+def make_reset_account(client, email):
+    response = client.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(client)}, json={
+        'name': 'Conta de recuperação', 'email': email, 'password': 'Original123!',
+    })
+    assert response.status_code == 201
+
+
+def test_password_recovery_updates_login_and_revokes_sessions(reset_client):
+    from learnplay.app import PasswordReset
+
+    client, sent = reset_client
+    email = 'aluno-recuperacao@example.com'
+    make_reset_account(client, email)
+    sender = client.application.test_client()
+    missing = reset_post(sender, 'request', {'email': 'desconhecido@example.com'})
+    known = reset_post(sender, 'request', {'email': email}, buffered=False)
+    assert known.status_code == missing.status_code == 202
+    assert known.json == missing.json
+    assert not sent
+    known.close()
+    assert len(sent) == 1 and sent[0][2] == email
+    link = sent[0][3]
+    assert link.startswith('https://learnplay.example/redefinir-senha#token=')
+    token = link.split('#token=')[1]
+    assert token not in str(known.json)
+    with client.application.app_context():
+        reset = PasswordReset.query.one()
+        assert len(reset.token_digest) == 64 and reset.token_digest != token
+
+    assert reset_post(sender, 'confirm', {'token': token, 'password': 'Nova123456!'}).status_code == 204
+    assert client.get('/api/v1/me').status_code == 401
+    assert reset_post(sender, 'confirm', {'token': token, 'password': 'Outra123456!'}).status_code == 400
+    for password, status in [('Original123!', 401), ('Nova123456!', 200)]:
+        response = sender.post('/api/v1/auth/login', headers={'X-CSRF-Token': csrf(sender)},
+                               json={'email': email, 'password': password})
+        assert response.status_code == status
+
+
+def test_password_recovery_expiration_and_legacy_accounts(reset_client):
+    from learnplay.app import PasswordReset
+
+    client, sent = reset_client
+    email = 'expira@example.com'
+    make_reset_account(client, email)
+    assert reset_post(client, 'request', {'email': 'admin@learnplay.local'}).status_code == 202
+    assert not sent
+    assert reset_post(client, 'request', {'email': email}).status_code == 202
+    token = sent[0][3].split('#token=')[1]
+    with client.application.app_context():
+        PasswordReset.query.one().expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.session.commit()
+    assert reset_post(client, 'confirm', {'token': token, 'password': 'Nova123456!'}).status_code == 400
+    assert client.post('/api/v1/auth/password-reset/confirm', json={
+        'token': token, 'password': 'Nova123456!',
+    }).status_code == 403
+
+
+def test_password_recovery_stays_disabled_without_email_provider(client):
+    assert client.get('/api/v1/auth/password-reset/availability').json == {'enabled': False}
+    assert reset_post(client, 'request', {'email': 'nao-existe@example.com'}).status_code == 503
