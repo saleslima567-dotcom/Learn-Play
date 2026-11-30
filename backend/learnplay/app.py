@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import re
 import time
 from html import escape as html_escape
 import os
@@ -16,7 +17,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, current_app, g, jsonify, make_response, render_template, request, send_file, send_from_directory, url_for
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import UniqueConstraint, and_, case, func, update
+from sqlalchemy import UniqueConstraint, and_, case, delete, func, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import selectinload
@@ -25,6 +26,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 
 from .demo_payments import METHODS, payment_qr, payment_receipt
+from .reset_mail import reset_mail_enabled, send_reset_email
 
 
 db = SQLAlchemy()
@@ -57,6 +59,16 @@ class ServerSession(db.Model):
     csrf_hash = db.Column(db.String(64), nullable=False)
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
     revoked_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+
+class PasswordReset(db.Model):
+    token_digest = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.String(36), db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
+
+
+RESET_TTL_MINUTES = 30
+RESET_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 
 
 class RateLimitBucket(db.Model):
@@ -393,6 +405,9 @@ def create_app(test_config=None):
         SESSION_COOKIE_NAME='learnplay_session',
         SESSION_COOKIE_SECURE=os.getenv('COOKIE_SECURE', 'false').lower() == 'true',
         SESSION_TTL_HOURS=12,
+        BREVO_API_KEY=os.getenv('BREVO_API_KEY', '').strip(),
+        PASSWORD_RESET_FROM_EMAIL=os.getenv('PASSWORD_RESET_FROM_EMAIL', '').strip(),
+        PUBLIC_APP_ORIGIN=os.getenv('PUBLIC_APP_ORIGIN', '').strip().rstrip('/'),
         MAX_CONTENT_LENGTH=128 * 1024,
         TRUST_PROXY_HOPS=int(os.getenv('TRUST_PROXY_HOPS', '0')),
         RATE_LIMITS_ENABLED=True,
@@ -438,6 +453,12 @@ def create_app(test_config=None):
             email = data.get('email', '')
             email = email.strip().lower()[:254] if isinstance(email, str) else ''
             buckets = [('login-ip', ip, 30), ('login-account', email, 10)]
+        elif path == '/api/v1/auth/password-reset/request':
+            email = data.get('email', '')
+            email = email.strip().lower()[:254] if isinstance(email, str) else ''
+            buckets = [('reset-request-ip', ip, 15), ('reset-request-account', email, 3)]
+        elif path == '/api/v1/auth/password-reset/confirm':
+            buckets = [('reset-confirm-ip', ip, 15)]
         if any(not take_rate_limit(scope, subject, limit) for scope, subject, limit in buckets):
             response = jsonify(type='about:blank', title='Limite de solicitações', status=429, detail='Muitas solicitações. Tente novamente mais tarde.')
             response.status_code = 429
@@ -462,8 +483,9 @@ def create_app(test_config=None):
     def set_security_headers(response):
         response.headers['X-Content-Type-Options'] = 'nosniff'
         certificate_verification = request.path.startswith('/certificados/verificar/')
-        response.headers['Referrer-Policy'] = 'no-referrer' if certificate_verification else 'same-origin'
-        if certificate_verification:
+        private_document = certificate_verification or request.path == '/redefinir-senha'
+        response.headers['Referrer-Policy'] = 'no-referrer' if private_document else 'same-origin'
+        if private_document:
             response.headers['X-Robots-Tag'] = 'noindex, nofollow'
         response.headers['X-Frame-Options'] = 'DENY'
         script_policy = "'self'"
@@ -473,7 +495,7 @@ def create_app(test_config=None):
         response.headers['Content-Security-Policy'] = (
             f"frame-ancestors 'none'; object-src 'none'; base-uri 'self'; script-src {script_policy}"
         )
-        response.headers['Cache-Control'] = 'no-store' if certificate_verification or request.path.startswith('/api/v1/') else 'no-cache'
+        response.headers['Cache-Control'] = 'no-store' if private_document or request.path.startswith('/api/v1/') else 'no-cache'
         if request.path.startswith('/api/v1/'):
             response.vary.add('Cookie')
         if production_mode(app):
@@ -481,6 +503,7 @@ def create_app(test_config=None):
         return response
 
     @app.get('/')
+    @app.get('/redefinir-senha')
     def frontend_index():
         return send_from_directory(os.path.join(app.root_path, 'static'), 'index.html')
 
@@ -578,10 +601,97 @@ def create_app(test_config=None):
         user = User.query.filter_by(email=email).first()
         if not user or not check_password_hash(user.password_hash, password) or user.status != 'active':
             return problem(401, 'E-mail ou senha inválidos')
+        verified_hash = user.password_hash
+        if db.engine.dialect.name == 'sqlite':
+            db.session.execute(update(User).where(User.id == user.id).values(status=User.status))
+        user = User.query.filter_by(id=user.id).populate_existing().with_for_update().first()
+        if not user or user.password_hash != verified_hash or user.status != 'active':
+            return problem(401, 'E-mail ou senha inválidos')
         raw, csrf_value = establish_session(user.id)
         db.session.commit()
         response = jsonify(user=user.public(), csrf_token=csrf_value)
         return session_cookie(response, raw)
+
+    @app.get('/api/v1/auth/password-reset/availability')
+    def password_reset_availability():
+        return jsonify(enabled=reset_mail_enabled(app.config))
+
+    @app.post('/api/v1/auth/password-reset/request')
+    def request_password_reset():
+        if not reset_mail_enabled(app.config):
+            return problem(503, 'A recuperação por e-mail ainda não está disponível.')
+        body = request.get_json(silent=True) or {}
+        email = body.get('email')
+        if not isinstance(email, str):
+            return problem(422, 'Informe o e-mail cadastrado.')
+        email = email.strip().lower()
+        if not 3 <= len(email) <= 254 or not re.fullmatch(r'[^@\s\x00]+@[^@\s\x00]+', email):
+            return problem(422, 'Informe um e-mail válido.')
+        response = make_response(jsonify(message=(
+            'Se o e-mail estiver cadastrado e a conta puder ser recuperada, você receberá um link. '
+            'Confira também o spam.'
+        )), 202)
+
+        @response.call_on_close
+        def deliver_after_response():
+            # Gunicorn closes the response after sending it. A provider timeout does
+            # not change what the requester sees or reveal whether the account exists.
+            with app.app_context():
+                user = User.query.filter_by(email=email, status='active').first()
+                if not user or demo_password(user.email):
+                    return
+                raw = secrets.token_urlsafe(32)
+                digest = token_hash(raw)
+                now = now_utc()
+                db.session.execute(delete(PasswordReset.__table__).where(PasswordReset.expires_at <= now))
+                db.session.add(PasswordReset(
+                    token_digest=digest, user_id=user.id,
+                    expires_at=now + timedelta(minutes=RESET_TTL_MINUTES),
+                ))
+                db.session.commit()
+                # Fragments are kept out of HTTP requests, access logs and Referer.
+                link = f"{app.config['PUBLIC_APP_ORIGIN']}/redefinir-senha#token={raw}"
+                try:
+                    send_reset_email(app.config['BREVO_API_KEY'], app.config['PASSWORD_RESET_FROM_EMAIL'],
+                                     email, link, RESET_TTL_MINUTES)
+                except (OSError, ValueError):
+                    db.session.execute(delete(PasswordReset.__table__).where(PasswordReset.token_digest == digest))
+                    db.session.commit()
+                    app.logger.warning('LearnPlay password reset email was not accepted by the provider')
+
+        return response
+
+    @app.post('/api/v1/auth/password-reset/confirm')
+    def confirm_password_reset():
+        body = request.get_json(silent=True) or {}
+        raw, password = body.get('token'), body.get('password')
+        if not isinstance(password, str) or not 10 <= len(password) <= 128:
+            return problem(422, 'Informe uma senha entre 10 e 128 caracteres.')
+        invalid = 'O link é inválido, expirou ou já foi usado. Solicite outro link.'
+        if not isinstance(raw, str) or not RESET_TOKEN.fullmatch(raw):
+            return problem(400, invalid)
+        digest = token_hash(raw)
+        reset = db.session.get(PasswordReset, digest)
+        if not reset:
+            return problem(400, invalid)
+        user_id = reset.user_id
+        if db.engine.dialect.name == 'sqlite':
+            db.session.execute(update(User).where(User.id == user_id).values(status=User.status))
+        user = User.query.filter_by(id=user_id, status='active').with_for_update().first()
+        if not user or demo_password(user.email):
+            return problem(400, invalid)
+        consumed = db.session.execute(delete(PasswordReset.__table__).where(
+            PasswordReset.token_digest == digest, PasswordReset.expires_at > now_utc(),
+        ).returning(PasswordReset.token_digest)).scalar()
+        if consumed is None:
+            return problem(400, invalid)
+        user.password_hash = generate_password_hash(password, method='scrypt')
+        db.session.execute(delete(PasswordReset.__table__).where(PasswordReset.user_id == user_id))
+        ServerSession.query.filter_by(user_id=user_id, revoked_at=None).update(
+            {'revoked_at': now_utc()}, synchronize_session=False,
+        )
+        db.session.commit()
+        return '', 204
 
     @app.post('/api/v1/auth/logout')
     @require_user()
@@ -1219,6 +1329,7 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
         LessonCompletion.query.filter_by(student_id=user.id).delete(synchronize_session=False)
         Favorite.query.filter_by(student_id=user.id).delete(synchronize_session=False)
         NotificationOutbox.query.filter_by(recipient_id=user.id).delete(synchronize_session=False)
+        PasswordReset.query.filter_by(user_id=user.id).delete(synchronize_session=False)
         ServerSession.query.filter_by(user_id=user.id).delete(synchronize_session=False)
         Enrollment.query.filter_by(student_id=user.id).delete(synchronize_session=False)
         db.session.delete(user)

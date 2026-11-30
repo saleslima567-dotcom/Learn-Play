@@ -108,6 +108,62 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           description: Muitas tentativas de autenticação
+  /auth/password-reset/availability:
+    get:
+      tags: [Auth]
+      security: []
+      summary: Consultar disponibilidade da recuperação de senha
+      responses:
+        '200':
+          description: Configuração do envio por e-mail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled: { type: boolean }
+  /auth/password-reset/request:
+    post:
+      tags: [Auth]
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      summary: Solicitar link de recuperação
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        '202': { description: Solicitação aceita, com mensagem genérica }
+        '403': { description: CSRF ausente ou inválido }
+        '422': { description: E-mail inválido }
+        '429': { description: Limite de solicitações }
+        '503': { description: Envio por e-mail indisponível }
+  /auth/password-reset/confirm:
+    post:
+      tags: [Auth]
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      summary: Consumir link e salvar nova senha
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string, minLength: 43, maxLength: 43 }
+                password: { type: string, format: password, minLength: 10, maxLength: 128 }
+      responses:
+        '204': { description: Senha redefinida e sessões anteriores encerradas }
+        '400': { description: Link inválido, expirado ou usado }
+        '403': { description: CSRF ausente ou inválido }
+        '422': { description: Senha inválida }
+        '429': { description: Limite de solicitações }
   /auth/logout:
     post:
       tags: [Auth]

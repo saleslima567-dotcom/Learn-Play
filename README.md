@@ -25,6 +25,12 @@ O projeto inclui uma **SPA em React** e uma **API REST em Flask**, com persistê
 
 Pagamentos, reprodução de vídeo e notificações externas são demonstrativos. A aplicação não processa cobranças reais.
 
+### Recuperação de senha por e-mail
+
+Quando o envio transacional está configurado, abra **Entrar → Esqueci minha senha** e informe o e-mail cadastrado. O link permite redefinir a senha uma vez e expira em 30 minutos. Ao salvar, as sessões anteriores da conta são encerradas. Depois, entre com a senha nova.
+
+A opção aparece após configurar o remetente e o envio no Render. As contas internas de demonstração com endereço `@learnplay.local` seguem o procedimento administrativo de credenciais.
+
 ## Funcionalidades
 
 | Perfil | Recursos disponíveis |
