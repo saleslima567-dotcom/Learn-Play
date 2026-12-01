@@ -26,6 +26,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 
 from .demo_payments import METHODS, payment_qr, payment_receipt
+from .name_moderation import has_offensive_name
 from .reset_mail import reset_mail_enabled, send_reset_email
 
 
@@ -575,6 +576,10 @@ def create_app(test_config=None):
             return problem(422, 'Informe nome, e-mail válido e senha entre 10 e 128 caracteres')
         if '\x00' in name or '\x00' in email:
             return problem(422, 'Nome ou e-mail inválido')
+        if any(unicodedata.category(char) == 'Cs' for char in name):
+            return problem(422, 'Informe um nome válido.')
+        if has_offensive_name(name):
+            return problem(422, 'Escolha um nome sem termos ofensivos.')
         statement = insert_for_database(User).values(
             name=name, email=email, password_hash=generate_password_hash(password, method='scrypt'),
         )
