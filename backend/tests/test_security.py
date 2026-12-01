@@ -153,3 +153,34 @@ def test_password_recovery_expiration_and_legacy_accounts(reset_client):
 def test_password_recovery_stays_disabled_without_email_provider(client):
     assert client.get('/api/v1/auth/password-reset/availability').json == {'enabled': False}
     assert reset_post(client, 'request', {'email': 'nao-existe@example.com'}).status_code == 503
+
+
+def test_password_reset_retries_a_transient_delivery_failure(reset_client, monkeypatch):
+    from importlib import import_module
+    from learnplay.app import PasswordReset, PasswordResetDelivery, drain_reset_email
+
+    client, sent = reset_client
+    email = 'aluno-reenvio@example.com'
+    make_reset_account(client, email)
+
+    def transport(*args):
+        sent.append(args)
+        if len(sent) == 1:
+            raise TimeoutError('transport unavailable')
+
+    monkeypatch.setattr(import_module('learnplay.app'), 'send_reset_email', transport)
+    response = reset_post(client, 'request', {'email': email})
+    assert response.status_code == 202
+    assert len(sent) == 1
+    with client.application.app_context():
+        delivery = PasswordResetDelivery.query.one()
+        assert delivery.attempts == 1 and PasswordReset.query.count() == 1
+        delivery.next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.session.commit()
+
+    drain_reset_email(client.application)
+    assert len(sent) == 2 and sent[0][3] == sent[1][3]
+    with client.application.app_context():
+        assert PasswordResetDelivery.query.count() == 0 and PasswordReset.query.count() == 1
+    token = sent[1][3].split('#token=')[1]
+    assert reset_post(client, 'confirm', {'token': token, 'password': 'Nova123456!'}).status_code == 204

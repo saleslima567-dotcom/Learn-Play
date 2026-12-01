@@ -40,6 +40,7 @@ type Props = {
   pending: boolean;
   failed: boolean;
   retry: () => void;
+  more?: () => void; loadingMore: boolean; moreFailed: boolean;
 };
 
 function ProjectCard({ topic, entry, open }: { topic: typeof topics[number]; entry: Entry; open: Props['open'] }) {
@@ -55,7 +56,7 @@ function ProjectCard({ topic, entry, open }: { topic: typeof topics[number]; ent
   </article>;
 }
 
-export function Discovery({ mode, courses, open, pending, failed, retry }: Props & { mode: 'projects' | 'topics' }) {
+export function Discovery({ mode, courses, open, pending, failed, retry, more, loadingMore, moreFailed }: Props & { mode: 'projects' | 'topics' }) {
   const [level, setLevel] = useState(() => new URLSearchParams(window.location.search).get('nivel') ?? '');
   const requestedTopic = new URLSearchParams(window.location.search).get('tema');
   const topic = mode === 'topics' ? topics.find(item => item.id === requestedTopic) : undefined;
@@ -124,5 +125,10 @@ export function Discovery({ mode, courses, open, pending, failed, retry }: Props
       <h2><a className="discovery-link" href={topicUrl(item.id)}>{item.name}</a></h2>
       <p>{item.description}</p>
     </article>)}</div>}
+    {!pending && !failed && more && (mode === 'projects' || topic) && <div className="catalog-more">
+      <button className="back" onClick={more} disabled={loadingMore}>
+        {loadingMore ? 'Carregando…' : moreFailed ? 'Tentar carregar mais cursos' : 'Carregar mais cursos'}
+      </button>
+    </div>}
   </main>;
 }

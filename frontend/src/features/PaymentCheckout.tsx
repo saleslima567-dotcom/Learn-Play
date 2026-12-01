@@ -6,9 +6,9 @@ import { DemoCardFields } from './DemoCardFields';
 import './payment-checkout.css';
 
 const methods = [
-  { id: 'pix', label: 'Pix', description: 'QR Code para a simulação', Icon: QrCode },
-  { id: 'credit', label: 'Cartão de crédito', description: 'Simulação de pagamento no crédito', Icon: CreditCard },
-  { id: 'debit', label: 'Cartão de débito', description: 'Débito simulado em conta', Icon: WalletCards },
+  { id: 'pix', label: 'Pix', description: 'QR Code no LearnPlay', Icon: QrCode },
+  { id: 'credit', label: 'Cartão de crédito', description: 'Pagamento no crédito', Icon: CreditCard },
+  { id: 'debit', label: 'Cartão de débito', description: 'Pagamento no débito', Icon: WalletCards },
 ] as const;
 type Method = typeof methods[number]['id'];
 
@@ -119,8 +119,8 @@ export function PaymentCheckout({ enrollmentId, userId, api, back, approved }: P
           <div aria-live="polite">
             {preparing ? <p className="payment-method-detail">Preparando {method?.label.toLowerCase()}…</p>
               : data.qr_url ? <div className="payment-method-detail payment-pix">
-                <img src={data.qr_url} width={136} height={136} alt="QR Code do Pix de teste"/>
-                <div><h3>Pix de teste</h3><p>Este QR Code identifica a simulação no LearnPlay. Para concluir, use o botão de confirmação.</p></div>
+                <img src={data.qr_url} width={136} height={136} alt="QR Code do Pix"/>
+                <div><h3>QR Code do Pix</h3><p>Use o botão de confirmação para liberar o curso.</p></div>
               </div> : null}
           </div>
           {!preparing && (selected === 'credit' || selected === 'debit') &&

@@ -12,9 +12,10 @@ import { courseGuide } from './features/coursePractice';
 import { useScrollReveal } from './motion/useScrollReveal';
 import { motion, useReducedMotion } from 'motion/react';
 import { Toaster, toast } from 'sonner';
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import'./index.css';import'./features/learning-experience.css';import'./style.css';import'./design-refresh.css';import'./motion.css';
 import './features/trails.css';
+type CatalogPage = {items:C[]; next_cursor: string | null; categories: string[]; levels: string[]};
 const Auth = lazy(() => import('./features/Auth'));
 const ResetPassword = lazy(() => import('./features/ResetPassword'));
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1, refetchOnWindowFocus: false } } });
@@ -85,7 +86,34 @@ useEffect(() => {
   window.addEventListener('popstate', restore);
   return () => window.removeEventListener('popstate', restore);
 }, []);
-const courseQuery=useQuery({queryKey:['catalog','courses',user?.id??'public'],queryFn:async()=> (await api<{items:C[]}>('/api/v1/courses')).items});const courses=courseQuery.data??[];
+const explorerVisible = view === 'home';
+const searchTerm = search.trim().slice(0, 100);
+const [catalogTerm, setCatalogTerm] = useState(searchTerm);
+useEffect(() => {
+  const timer = window.setTimeout(() => setCatalogTerm(searchTerm), 250);
+  return () => window.clearTimeout(timer);
+}, [searchTerm]);
+const courseQuery = useInfiniteQuery({
+  queryKey: ['catalog','courses', user?.id ?? 'public', explorerVisible ? [catalogTerm, cat, level] : []],
+  initialPageParam: '',
+  placeholderData: keepPreviousData,
+  queryFn: ({pageParam, signal}): Promise<CatalogPage> => {
+    const params = new URLSearchParams();
+    if (pageParam) params.set('cursor', pageParam);
+    if (explorerVisible && catalogTerm) params.set('search', catalogTerm);
+    if (explorerVisible && cat) params.set('category', cat);
+    if (explorerVisible && level) params.set('level', level);
+    return api<CatalogPage>(`/api/v1/courses${params.size ? '?' + params : ''}`, {signal});
+  },
+  getNextPageParam: page => page.next_cursor ?? undefined,
+});
+const catalogPages = courseQuery.data?.pages;
+const courses = [...new Map(catalogPages?.flatMap(page => page.items.map(item => [item.id, item] as const))).values()];
+const catalogActions = {
+  more: courseQuery.hasNextPage ? () => void courseQuery.fetchNextPage() : undefined,
+  loadingMore: courseQuery.isFetchingNextPage,
+  moreFailed: courseQuery.isFetchNextPageError,
+};
 async function refresh(){await queryClient.invalidateQueries({queryKey:['catalog','courses']});if(user)SE((await api<{items:E[]}>('/api/v1/me/enrollments')).items)}useEffect(()=>{void(async()=>{try{csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;const me=await api<{user:U}>('/api/v1/me').catch(()=>null);if(me)SUser(me.user);await queryClient.invalidateQueries({queryKey:['catalog','courses']})}catch(e){note((e as Error).message)}finally{SL(false)}})()},[]);useEffect(()=>{if(user){void api<{items:E[]}>('/api/v1/me/enrollments').then(x=>SE(x.items)).catch(e=>note(e.message));if(user.role==='student')void api<{items:C[]}>('/api/v1/me/favorites').then(x=>SFav(x.items)).catch(e=>note(e.message));else SFav([])}else{SE([]);SFav([])}},[user]);
 useEffect(() => {
   if (!user) return;
@@ -185,7 +213,7 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
   {!user && <button className="mobile-login" onClick={() => SM('login')}>Entrar</button>}
   {user?.role === 'instructor' && <button aria-current={view === 'teacher' ? 'page' : undefined} onClick={() => goToPage('teacher')}>Ensinar</button>}
   {user?.role === 'admin' && <button aria-current={view === 'admin' ? 'page' : undefined} onClick={() => goToPage('admin')}>Administração</button>}
-</nav><div className="headright"><button className="icon theme-toggle" onClick={()=>STheme(theme==='dark'?'light':'dark')} title={theme==='dark'?'Ativar tema claro':'Ativar tema escuro'} aria-label={theme==='dark'?'Ativar tema claro':'Ativar tema escuro'}>{theme==='dark'?<Sun size={16}/>:<Moon size={16}/>}</button><button className="searchicon" aria-label="Buscar cursos" onClick={()=>{SActive(null);SV('home');requestAnimationFrame(()=>document.getElementById('search')?.focus())}}><Search size={18}/></button>{user?<><span className="hello">{user.name.split(' ')[0]}</span><button className="icon" onClick={()=>void logout()} title="sair"><LogOut size={16}/></button></>:<><button className="plain" onClick={()=>SM('login')}>entrar</button><button className="primary tiny" onClick={()=>SM('register')}>criar conta <ArrowRight size={14}/></button></>}</div><button className="hamb" ref={menuToggle} type="button" aria-label={drawer?'Fechar menu':'Abrir menu'} aria-expanded={drawer} aria-controls="primary-navigation" onClick={()=>SD(!drawer)}>☰</button></header><Toaster theme={theme} position="top-right" closeButton visibleToasts={3} duration={4500} toastOptions={{className:'learnplay-toast'}} />
+</nav><div className="headright"><button className="icon theme-toggle" onClick={()=>STheme(theme==='dark'?'light':'dark')} title={theme==='dark'?'Ativar tema claro':'Ativar tema escuro'} aria-label={theme==='dark'?'Ativar tema claro':'Ativar tema escuro'}>{theme==='dark'?<Sun size={16}/>:<Moon size={16}/>}</button><button className="searchicon" aria-label="Buscar cursos" onClick={()=>{SActive(null);SV('home');requestAnimationFrame(()=>document.getElementById('search')?.focus())}}><Search size={18}/></button>{user?<><span className="hello">{user.name.split(' ')[0]}</span><button className="icon" onClick={()=>void logout()} title="sair"><LogOut size={16}/></button></>:<><button className="plain" onClick={()=>SM('login')}>entrar</button><button className="primary tiny" onClick={()=>SM('register')}>criar conta <ArrowRight size={14}/></button></>}</div><button className="hamb" ref={menuToggle} type="button" aria-label={drawer?'Fechar menu':'Abrir menu'} aria-expanded={drawer} aria-controls="primary-navigation" onClick={()=>SD(!drawer)}>☰</button></header><Toaster theme={theme} position="bottom-right" closeButton visibleToasts={3} duration={4500} toastOptions={{className:'learnplay-toast'}} />
 <motion.div className="page-transition" key={`${course?.id??'none'}:${view}`} initial={reduceMotion?false:{opacity:0,y:10}} animate={{opacity:1,y:0}} transition={{duration:reduceMotion?0:0.28,ease:'easeOut'}}>{loading?<div className="loading" role="status" aria-live="polite">carregando LearnPlay...</div>:course&&view==='learn'?<Learn course={course} remember={rememberLesson} back={()=>{SActive(null);SV('mine')}} done={async l=>{try{await api(`/api/v1/lessons/${l.id}/completion`,{method:'PUT'});await learn(course);await refresh();note('aula concluída. progresso atualizado.')}catch(e){note((e as Error).message)}}} quiz={(assessment, answers) => api<AssessmentResult>(
   `/api/v1/courses/${course.id}/assessments/${assessment.id}/attempts`,
   { method: 'POST', body: JSON.stringify({ answers }) },
@@ -199,10 +227,10 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
   })).project_url}/> :paymentEnrollmentId ? (user?.role === 'student'
   ? <PaymentCheckout key={`${user.id}:${paymentEnrollmentId}`} enrollmentId={paymentEnrollmentId} userId={user.id}
       api={api} back={()=>goToPage('mine')} approved={refresh}/>
-  : <main className="payment-page"><h1>Pagamento de teste</h1><p>Entre com uma conta de aluno para acessar sua matrícula.</p>
+  : <main className="payment-page"><h1>Pagamento da matrícula</h1><p>Entre com uma conta de aluno para acessar sua matrícula.</p>
       {!user && <button className="primary" onClick={()=>SM('login')}>Entrar</button>}</main>)
   :view==='projects'||view==='topics'?<Discovery mode={view} courses={courses} open={open}
-  pending={courseQuery.isPending} failed={courseQuery.isError} retry={()=>void courseQuery.refetch()}/>:view==='weekly'?<WeeklyMission/>:view==='mine'?<Mine items={enrollments} open={learn} detail={open} explore={()=>SV('home')} payment={openPayment}/>:view==='favorites'?<Favorites items={favorites} open={open} toggle={toggleFavorite} explore={()=>SV('home')}/>:view==='teacher'?<Teacher note={note}/>:view==='about'?<InfoPage type="about" back={()=>SV('home')}/>:view==='help'?<InfoPage type="help" back={()=>SV('home')}/>:view==='admin'?<Admin note={note} currentUserId={user?.id||''}/>:<><main>
+  pending={courseQuery.isPending || courseQuery.isPlaceholderData} failed={courseQuery.isError && !catalogPages} retry={()=>void courseQuery.refetch()} {...catalogActions}/>:view==='weekly'?<WeeklyMission/>:view==='mine'?<Mine items={enrollments} open={learn} detail={open} explore={()=>SV('home')} payment={openPayment}/>:view==='favorites'?<Favorites items={favorites} open={open} toggle={toggleFavorite} explore={()=>SV('home')}/>:view==='teacher'?<Teacher note={note}/>:view==='about'?<InfoPage type="about" back={()=>SV('home')}/>:view==='help'?<InfoPage type="help" back={()=>SV('home')}/>:view==='admin'?<Admin note={note} currentUserId={user?.id||''}/>:<><main>
 <section className="hero explore-intro" aria-labelledby="explore-title">
   <div>
     <h1 id="explore-title">Seu próximo passo <em>começa aqui.</em></h1>
@@ -212,7 +240,8 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
 </section>
 <CourseExplorer courses={courses} favorites={favorites} enrollments={enrollments} category={cat} level={level} search={search}
   setCategory={SCat} setLevel={setLevel} setSearch={SS} open={open} learn={learn} toggle={toggleFavorite}
-  pending={courseQuery.isPending} failed={courseQuery.isError} retry={()=>void courseQuery.refetch()}/>
+  categories={catalogPages?.[0]?.categories} levels={catalogPages?.[0]?.levels}
+  pending={courseQuery.isPending || courseQuery.isPlaceholderData || searchTerm !== catalogTerm} failed={courseQuery.isError && !catalogPages} retry={()=>void courseQuery.refetch()} {...catalogActions}/>
 <section className="banner" data-reveal><i><GraduationCap/></i><div><b>ensina algo que você domina?</b><small>compartilhe sua experiência com quem quer aprender.</small></div><button onClick={()=>user?.role==='instructor'?SV('teacher'):SM('register')}>conheça a área de ensino　→</button></section></main><footer><b className="footbrand">▣ LearnPlay</b><small>© 2026 LearnPlay · aprender abre caminhos</small><div className="footer-links"><button onClick={()=>{SActive(null);SV('home')}}>cursos</button><button onClick={()=>SV('about')}>sobre</button><button onClick={()=>SV('help')}>ajuda</button></div></footer></>}</motion.div>{modal&&<Suspense fallback={<p className="auth-loading" role="status">Abrindo acesso…</p>}><Auth mode={modal} close={()=>{startAfterAuth.current=null;SM('')}} submit={auth} setMode={SM} resetAvailable={resetAvailability.data?.enabled === true}
       requestReset={async email => (await api<{message:string}>('/api/v1/auth/password-reset/request', {
         method:'POST',body:JSON.stringify({email}),
