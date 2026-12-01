@@ -48,10 +48,15 @@ A opção aparece após configurar o remetente e o envio no Render. As contas in
 - **Certificados** podem ser emitidos após concluir todas as aulas. Em **Meus cursos**, selecione **Ver conclusão** e clique em **Emitir certificado**. Depois de emitido, o certificado continua disponível para reimpressão mesmo se o curso ganhar novas aulas. O aluno também pode gerar um link público de verificação e revogar o compartilhamento.
 - **Interface** responsiva, com temas claro e escuro, foco visível e respeito à preferência por movimento reduzido.
 
+### Cadastro e login
+
+- Novas senhas, inclusive as definidas na recuperação, têm de 15 a 128 caracteres. As senhas já cadastradas seguem válidas para entrar.
+- Os nomes novos passam por um filtro de termos ofensivos em vários idiomas.
+
 ### Matrícula e pagamento simulado
 
 1. Em cursos gratuitos, o aluno recebe acesso assim que se matricula. Em cursos pagos, a matrícula fica pendente até a confirmação da simulação.
-2. No checkout, escolha **Pix** com QR Code da simulação ou **cartão de crédito ou débito**. No cartão, é possível preencher nome completo, número, validade e CVV com os dados fictícios de exemplo. O preenchimento fica no navegador.
+2. No checkout, escolha **Pix** com QR Code da simulação ou **cartão de crédito ou débito**. No cartão, é possível preencher nome completo, número, validade e CVV com os dados fictícios de exemplo. O preenchimento fica no navegador. O CPF é opcional, usa dados fictícios e também fica no navegador, fora do comprovante.
 3. Confira o curso, a forma escolhida e o valor no resumo. Ao confirmar, a plataforma libera as aulas e disponibiliza o **comprovante de pagamento simulado em PDF** na confirmação e em **Meus cursos**.
 
 ## Tecnologias

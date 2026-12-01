@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { money } from '../presentation';
 import { DemoCardFields } from './DemoCardFields';
+import { DemoCpfField } from './DemoCpfField';
 import './payment-checkout.css';
 
 const methods = [
@@ -125,6 +126,7 @@ export function PaymentCheckout({ enrollmentId, userId, api, back, approved }: P
           </div>
           {!preparing && (selected === 'credit' || selected === 'debit') &&
             <DemoCardFields key={selected} method={selected} disabled={confirm.isPending}/>}
+          <DemoCpfField disabled={confirm.isPending}/>
         </>}
       </section>
       <section className="payment-summary" aria-labelledby="payment-summary-heading">

@@ -31,10 +31,19 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 
 from .demo_payments import METHODS, payment_qr, payment_receipt
+from .name_moderation import has_offensive_name
 from .reset_mail import reset_mail_enabled, send_reset_email
 
 
 db = SQLAlchemy()
+MIN_NEW_PASSWORD_LENGTH = 15
+MAX_PASSWORD_LENGTH = 128
+NEW_PASSWORD_MESSAGE = f'Use de {MIN_NEW_PASSWORD_LENGTH} a {MAX_PASSWORD_LENGTH} caracteres.'
+
+
+def has_new_password_length(password):
+    return (isinstance(password, str) and MIN_NEW_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH
+            and not any(unicodedata.category(char) == 'Cs' for char in password))
 
 
 def now_utc():
@@ -739,10 +748,16 @@ def create_app(test_config=None):
         if not all(isinstance(data.get(field), str) for field in ('name', 'email', 'password')):
             return problem(422, 'Campos de cadastro inválidos')
         name, email, password = data['name'].strip(), data['email'].strip().lower(), data['password']
-        if len(name) < 2 or len(name) > 100 or not 3 <= len(email) <= 254 or email.count('@') != 1 or not all(email.split('@')) or any(c.isspace() for c in email) or len(password) < 10 or len(password) > 128:
-            return problem(422, 'Informe nome, e-mail válido e senha entre 10 e 128 caracteres')
-        if '\x00' in name or '\x00' in email:
-            return problem(422, 'Nome ou e-mail inválido')
+        if (not 2 <= len(name) <= 100 or not 3 <= len(email) <= 254 or email.count('@') != 1
+                or not all(email.split('@')) or any(c.isspace() for c in email)
+                or '\x00' in name or '\x00' in email):
+            return problem(422, 'Informe um nome e um e-mail válido.')
+        if not has_new_password_length(password):
+            return problem(422, NEW_PASSWORD_MESSAGE)
+        if any(unicodedata.category(char) == 'Cs' for char in name + email):
+            return problem(422, 'Informe um nome, e-mail e senha válidos.')
+        if has_offensive_name(name):
+            return problem(422, 'Escolha um nome sem termos ofensivos.')
         statement = insert_for_database(User).values(
             name=name, email=email, password_hash=generate_password_hash(password, method='scrypt'),
         )
@@ -761,7 +776,7 @@ def create_app(test_config=None):
     def login():
         data = request.get_json(silent=True) or {}
         email, password = data.get('email'), data.get('password')
-        if not isinstance(email, str) or not isinstance(password, str) or not 1 <= len(email) <= 254 or not 1 <= len(password) <= 128:
+        if not isinstance(email, str) or not isinstance(password, str) or not 1 <= len(email) <= 254 or not 1 <= len(password) <= MAX_PASSWORD_LENGTH:
             return problem(401, 'E-mail ou senha inválidos')
         email = email.strip().lower()
         if production_mode(app) and demo_password(email) == password:
@@ -823,8 +838,8 @@ def create_app(test_config=None):
     def confirm_password_reset():
         body = request.get_json(silent=True) or {}
         raw, password = body.get('token'), body.get('password')
-        if not isinstance(password, str) or not 10 <= len(password) <= 128:
-            return problem(422, 'Informe uma senha entre 10 e 128 caracteres.')
+        if not has_new_password_length(password):
+            return problem(422, NEW_PASSWORD_MESSAGE)
         invalid = 'O link é inválido, expirou ou já foi usado. Solicite outro link.'
         if not isinstance(raw, str) or not RESET_TOKEN.fullmatch(raw):
             return problem(400, invalid)

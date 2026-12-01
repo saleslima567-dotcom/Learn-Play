@@ -110,7 +110,7 @@ def test_dashboard_resume_uses_the_students_published_lesson(client):
 
     other = client.application.test_client()
     registration = other.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(other)},
-                              json={'name': 'Outro aluno', 'email': 'outro@example.test', 'password': 'TesteAluno123!'})
+                              json={'name': 'Outro aluno', 'email': 'outro@example.test', 'password': 'TesteAluno-curso123!'})
     other.post(f'/api/v1/courses/{course_id}/enrollments', headers={'X-CSRF-Token': registration.json['csrf_token']})
     assert other.get('/api/v1/me/enrollments').json['items'][0]['resume_lesson']['id'] == lessons[0]['id']
 
@@ -273,7 +273,7 @@ def test_demo_payment_and_receipt_belong_to_enrolled_student(client):
 
     other = client.application.test_client()
     registered = other.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(other)},
-                            json={'name': 'Outro aluno', 'email': 'outro@example.test', 'password': 'Teste12345!'})
+                            json={'name': 'Outro aluno', 'email': 'outro@example.test', 'password': 'TestePagamento123!'})
     other_headers = {'X-CSRF-Token': registered.json['csrf_token']}
     assert other.get(f'{path}/payment').status_code == 404
     assert other.get(payment['qr_url']).status_code == 404

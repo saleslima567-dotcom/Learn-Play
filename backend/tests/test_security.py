@@ -95,7 +95,7 @@ def reset_post(client, action, data, buffered=True):
 
 def make_reset_account(client, email):
     response = client.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(client)}, json={
-        'name': 'Conta de recuperação', 'email': email, 'password': 'Original123!',
+        'name': 'Conta de recuperação', 'email': email, 'password': 'Original-segura-123!',
     })
     assert response.status_code == 201
 
@@ -122,10 +122,12 @@ def test_password_recovery_updates_login_and_revokes_sessions(reset_client):
         reset = PasswordReset.query.one()
         assert len(reset.token_digest) == 64 and reset.token_digest != token
 
-    assert reset_post(sender, 'confirm', {'token': token, 'password': 'Nova123456!'}).status_code == 204
+    too_short = reset_post(sender, 'confirm', {'token': token, 'password': 'x' * 14})
+    assert too_short.status_code == 422 and '15' in too_short.json['detail']
+    assert reset_post(sender, 'confirm', {'token': token, 'password': 'Nova-segura-123456!'}).status_code == 204
     assert client.get('/api/v1/me').status_code == 401
-    assert reset_post(sender, 'confirm', {'token': token, 'password': 'Outra123456!'}).status_code == 400
-    for password, status in [('Original123!', 401), ('Nova123456!', 200)]:
+    assert reset_post(sender, 'confirm', {'token': token, 'password': 'Outra-segura-123456!'}).status_code == 400
+    for password, status in [('Original-segura-123!', 401), ('Nova-segura-123456!', 200)]:
         response = sender.post('/api/v1/auth/login', headers={'X-CSRF-Token': csrf(sender)},
                                json={'email': email, 'password': password})
         assert response.status_code == status
@@ -144,9 +146,9 @@ def test_password_recovery_expiration_and_legacy_accounts(reset_client):
     with client.application.app_context():
         PasswordReset.query.one().expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
         db.session.commit()
-    assert reset_post(client, 'confirm', {'token': token, 'password': 'Nova123456!'}).status_code == 400
+    assert reset_post(client, 'confirm', {'token': token, 'password': 'Nova-segura-123456!'}).status_code == 400
     assert client.post('/api/v1/auth/password-reset/confirm', json={
-        'token': token, 'password': 'Nova123456!',
+        'token': token, 'password': 'Nova-segura-123456!',
     }).status_code == 403
 
 
@@ -183,4 +185,35 @@ def test_password_reset_retries_a_transient_delivery_failure(reset_client, monke
     with client.application.app_context():
         assert PasswordResetDelivery.query.count() == 0 and PasswordReset.query.count() == 1
     token = sent[1][3].split('#token=')[1]
-    assert reset_post(client, 'confirm', {'token': token, 'password': 'Nova123456!'}).status_code == 204
+    assert reset_post(client, 'confirm', {'token': token, 'password': 'Nova-segura-123456!'}).status_code == 204
+
+
+def test_new_password_requires_fifteen_characters_while_legacy_login_works(client):
+    payload = {'name': 'José Pinto', 'email': 'josetest@example.test', 'password': 'x' * 14}
+    headers = {'X-CSRF-Token': csrf(client)}
+    rejected = client.post('/api/v1/auth/register', json=payload, headers=headers)
+    assert rejected.status_code == 422 and '15' in rejected.json['detail']
+
+    # A non-BMP character counts as one character in Python and in the form.
+    payload['password'] = 'á' * 14 + '🙂'
+    registered = client.post('/api/v1/auth/register', json=payload, headers=headers)
+    assert registered.status_code == 201 and registered.json['user']['name'] == 'José Pinto'
+
+    legacy = client.application.test_client()
+    response = legacy.post('/api/v1/auth/login', headers={'X-CSRF-Token': csrf(legacy)}, json={
+        'email': 'aluna@learnplay.local', 'password': 'Aluno12345!',
+    })
+    assert response.status_code == 200
+
+
+def test_registration_moderates_names_in_multiple_languages(client):
+    for name in ['Ana m\u200berda', 'Ana FUCK', 'Ana pendejo', 'Ana connard',
+                 'Ana блядь', 'Ana شَرْمُوطَة', 'Ana 傻逼']:
+        response = client.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(client)}, json={
+            'name': name, 'email': 'novo@example.test', 'password': 'Frase de exemplo segura.',
+        })
+        assert response.status_code == 422 and 'ofensivos' in response.json['detail']
+    response = client.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(client)}, json={
+        'name': 'João D’Ávila', 'email': 'novo@example.test', 'password': 'Frase de exemplo segura.',
+    })
+    assert response.status_code == 201 and response.json['user']['name'] == 'João D’Ávila'

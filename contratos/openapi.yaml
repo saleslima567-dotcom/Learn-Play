@@ -87,7 +87,7 @@ paths:
               required: [email, password]
               properties:
                 email: { type: string, format: email }
-                password: { type: string, format: password, minLength: 10 }
+                password: { type: string, format: password, minLength: 1, maxLength: 128 }
       responses:
         '200':
           description: Sessão rotacionada; cookie HttpOnly, Secure e SameSite configurado e novo token CSRF devolvido
@@ -157,7 +157,7 @@ paths:
               required: [token, password]
               properties:
                 token: { type: string, minLength: 43, maxLength: 43 }
-                password: { type: string, format: password, minLength: 10, maxLength: 128 }
+                password: { type: string, format: password, minLength: 15, maxLength: 128 }
       responses:
         '204': { description: Senha redefinida e sessões anteriores encerradas }
         '400': { description: Link inválido, expirado ou usado }
@@ -862,7 +862,7 @@ components:
       properties:
         name: { type: string, minLength: 2, maxLength: 120 }
         email: { type: string, format: email, maxLength: 254 }
-        password: { type: string, format: password, minLength: 10, maxLength: 128 }
+        password: { type: string, format: password, minLength: 15, maxLength: 128 }
     User:
       type: object
       required: [id, name, email, role, status]
