@@ -28,3 +28,5 @@ Configure o envio pela API HTTPS da Brevo. Verifique um remetente em **Senders, 
 A configuração é lida na inicialização do serviço. Após o deploy, confira a entrega e o login com a nova senha usando uma conta própria. O aviso da tela é genérico para endereços existentes e inexistentes. O token bruto fica apenas no link enviado e na memória durante a operação. O banco guarda o hash. Em produção, não inclua tokens em logs nem publique a chave da Brevo.
 
 Quando o Brevo falha temporariamente, o LearnPlay registra a tentativa e tenta reenviar o mesmo link enquanto ele estiver válido. O Gunicorn processa a fila durante o funcionamento do serviço.
+
+No cadastro, o filtro multilíngue é aplicado ao nome, à parte do e-mail antes do `@` e à senha. A redefinição verifica a nova senha. Os valores originais seguem para os fluxos normais de autenticação, sem transformação pelo filtro. Contas já existentes continuam podendo entrar com as credenciais atuais.

@@ -31,7 +31,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 
 from .demo_payments import METHODS, payment_qr, payment_receipt
-from .name_moderation import has_offensive_name
+from .name_moderation import has_offensive_email, has_offensive_name, has_offensive_password
 from .reset_mail import reset_mail_enabled, send_reset_email
 
 
@@ -758,6 +758,10 @@ def create_app(test_config=None):
             return problem(422, 'Informe um nome, e-mail e senha válidos.')
         if has_offensive_name(name):
             return problem(422, 'Escolha um nome sem termos ofensivos.')
+        if has_offensive_email(email):
+            return problem(422, 'Use um e-mail sem termos ofensivos antes do @.')
+        if has_offensive_password(password):
+            return problem(422, 'Escolha uma senha sem termos ofensivos.')
         statement = insert_for_database(User).values(
             name=name, email=email, password_hash=generate_password_hash(password, method='scrypt'),
         )
@@ -840,6 +844,8 @@ def create_app(test_config=None):
         raw, password = body.get('token'), body.get('password')
         if not has_new_password_length(password):
             return problem(422, NEW_PASSWORD_MESSAGE)
+        if has_offensive_password(password):
+            return problem(422, 'Escolha uma senha sem termos ofensivos.')
         invalid = 'O link é inválido, expirou ou já foi usado. Solicite outro link.'
         if not isinstance(raw, str) or not RESET_TOKEN.fullmatch(raw):
             return problem(400, invalid)
