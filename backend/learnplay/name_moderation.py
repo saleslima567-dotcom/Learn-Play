@@ -1,5 +1,6 @@
 """Moderate public display names locally."""
 import re
+import unicodedata
 
 from badwords import Options, ProfanityFilter
 
@@ -20,10 +21,19 @@ _display_name_filter.add_words([
 ])
 
 
+_PORTUGUESE_OFFENSIVE_PHRASE = re.compile(r'(?<!\w)(?:meu[\W_]+pau|senta[\W_]+no[\W_]+pau)(?!\w)')
+
+
 def has_offensive_name(name: str) -> bool:
-    # These terms are also established given names or surnames. Prefer accepting
-    # them in a multi-part name while still checking the other words and phrases.
-    known_names = {'pinto', 'dick', 'dyke'} if len(name.split()) > 1 else set()
+    # Remove invisible format characters so they cannot split a word.
+    comparable = ''.join(char for char in name if unicodedata.category(char) != 'Cf')
+    latin = ''.join(char for char in unicodedata.normalize('NFKD', comparable.casefold())
+                    if not unicodedata.combining(char))
+    if _PORTUGUESE_OFFENSIVE_PHRASE.search(latin):
+        return True
+
+    # These terms also occur in given names and surnames.
+    known_names = {'pinto', 'dick', 'dyke', 'pau'} if len(comparable.split()) > 1 else set()
     # Omit optional Arabic vowel marks and elongation before matching.
-    comparable = re.sub(r'[\u0640\u064b-\u065f\u0670]', '', name)
+    comparable = re.sub(r'[\u0640\u064b-\u065f\u0670]', '', comparable)
     return any(match.word.casefold() not in known_names for match in _display_name_filter.find(comparable))
