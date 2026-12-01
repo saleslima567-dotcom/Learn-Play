@@ -122,6 +122,11 @@ def test_password_recovery_updates_login_and_revokes_sessions(reset_client):
         reset = PasswordReset.query.one()
         assert len(reset.token_digest) == 64 and reset.token_digest != token
 
+    rejected = reset_post(sender, 'confirm', {'token': token, 'password': 'Meu-PÁU123456!'})
+    assert rejected.status_code == 422
+    assert rejected.json['detail'] == 'Escolha uma senha sem termos ofensivos.'
+    assert 'Meu-PÁU123456!' not in rejected.get_data(as_text=True)
+
     assert reset_post(sender, 'confirm', {'token': token, 'password': 'Nova123456!'}).status_code == 204
     assert client.get('/api/v1/me').status_code == 401
     assert reset_post(sender, 'confirm', {'token': token, 'password': 'Outra123456!'}).status_code == 400
@@ -153,3 +158,37 @@ def test_password_recovery_expiration_and_legacy_accounts(reset_client):
 def test_password_recovery_stays_disabled_without_email_provider(client):
     assert client.get('/api/v1/auth/password-reset/availability').json == {'enabled': False}
     assert reset_post(client, 'request', {'email': 'nao-existe@example.com'}).status_code == 503
+
+
+@pytest.mark.parametrize(('field', 'value', 'message'), [
+    ('email', 'MEU.PAU123@example.com', 'Use um e-mail sem termos ofensivos antes do @.'),
+    ('email', 'meupau123@example.com', 'Use um e-mail sem termos ofensivos antes do @.'),
+    ('password', 'Meu-PÁU12345!', 'Escolha uma senha sem termos ofensivos.'),
+    ('password', 'Merda12345678!', 'Escolha uma senha sem termos ofensivos.'),
+    ('password', 'Exemplo connard 123!', 'Escolha uma senha sem termos ofensivos.'),
+])
+def test_registration_rejects_offensive_new_credentials(client, field, value, message):
+    payload = {'name': 'João Pinto', 'email': 'joao.pinto@example.test', 'password': 'Pista Segura 283!'}
+    headers = {'X-CSRF-Token': csrf(client)}
+    rejected = client.post('/api/v1/auth/register', json={**payload, field: value}, headers=headers)
+    assert rejected.status_code == 422
+    assert rejected.json['detail'] == message
+    assert value not in rejected.get_data(as_text=True)
+    with client.application.app_context():
+        assert User.query.filter_by(name=payload['name']).count() == 0
+    assert client.post('/api/v1/auth/register', json=payload, headers=headers).status_code == 201
+
+
+def test_moderation_keeps_existing_login_and_ignores_email_domain(client):
+    email = 'meu.pau@example.test'
+    password = 'Meu-Páu123456!'
+    with client.application.app_context():
+        db.session.add(User(name='Aluno antigo', email=email, password_hash=generate_password_hash(password)))
+        db.session.commit()
+    response = client.post('/api/v1/auth/login', json={'email': email, 'password': password},
+                           headers={'X-CSRF-Token': csrf(client)})
+    assert response.status_code == 200
+    response = client.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(client)}, json={
+        'name': 'Pau Gasol', 'email': 'pau.gasol@meupau.example', 'password': 'Pista segura 456!',
+    })
+    assert response.status_code == 201
