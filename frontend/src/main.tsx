@@ -25,8 +25,9 @@ const cats=['Todos','Programação','Design','Tecnologia','Negócios'];
 function App(){const queryClient = useQueryClient();const[user,SUser]=useState<U|null>(null),[enrollments,SE]=useState<E[]>([]),[favorites,SFav]=useState<C[]>([]),[course,SActive]=useState<C|null>(null),[cat,SCat]=useState(''),[level,setLevel]=useState(''),[search,SS]=useState(''),[view,setView]=useState<string>(initialView),[selectedLesson,setSelectedLesson]=useState<string>(),[modal,SM]=useState(''),[loading,SL]=useState(true),[drawer,SD]=useState(false),[theme,STheme]=useState<'light'|'dark'>(()=>{try{return localStorage.getItem('learnplay-theme')==='dark'?'dark':'light'}catch{return'light'}});useEffect(()=>{document.documentElement.dataset.theme=theme;document.documentElement.classList.toggle('dark',theme==='dark');document.documentElement.style.colorScheme=theme;try{localStorage.setItem('learnplay-theme',theme)}catch{}},[theme]);const note=(message:string)=>toast(message,{duration:4500});const reduceMotion=useReducedMotion();
 const resetAvailability = useQuery({
   queryKey: ['password-reset-availability'],
-  queryFn: () => api<{enabled:boolean}>('/api/v1/auth/password-reset/availability'),
-  enabled: modal === 'login' || modal === 'forgot',
+  queryFn: ({signal}) => api<{enabled:boolean}>('/api/v1/auth/password-reset/availability', {signal}),
+  enabled: modal === 'forgot',
+  staleTime: 0,
 });
 useEffect(() => {
   if (new URLSearchParams(location.search).get('entrar') === '1') {
@@ -213,7 +214,10 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
 <CourseExplorer courses={courses} favorites={favorites} enrollments={enrollments} category={cat} level={level} search={search}
   setCategory={SCat} setLevel={setLevel} setSearch={SS} open={open} learn={learn} toggle={toggleFavorite}
   pending={courseQuery.isPending} failed={courseQuery.isError} retry={()=>void courseQuery.refetch()}/>
-<section className="banner" data-reveal><i><GraduationCap/></i><div><b>ensina algo que você domina?</b><small>compartilhe sua experiência com quem quer aprender.</small></div><button onClick={()=>user?.role==='instructor'?SV('teacher'):SM('register')}>conheça a área de ensino　→</button></section></main><footer><b className="footbrand">▣ LearnPlay</b><small>© 2026 LearnPlay · aprender abre caminhos</small><div className="footer-links"><button onClick={()=>{SActive(null);SV('home')}}>cursos</button><button onClick={()=>SV('about')}>sobre</button><button onClick={()=>SV('help')}>ajuda</button></div></footer></>}</motion.div>{modal&&<Suspense fallback={<p className="auth-loading" role="status">Abrindo acesso…</p>}><Auth mode={modal} close={()=>{startAfterAuth.current=null;SM('')}} submit={auth} setMode={SM} resetAvailable={resetAvailability.data?.enabled === true}
+<section className="banner" data-reveal><i><GraduationCap/></i><div><b>ensina algo que você domina?</b><small>compartilhe sua experiência com quem quer aprender.</small></div><button onClick={()=>user?.role==='instructor'?SV('teacher'):SM('register')}>conheça a área de ensino　→</button></section></main><footer><b className="footbrand">▣ LearnPlay</b><small>© 2026 LearnPlay · aprender abre caminhos</small><div className="footer-links"><button onClick={()=>{SActive(null);SV('home')}}>cursos</button><button onClick={()=>SV('about')}>sobre</button><button onClick={()=>SV('help')}>ajuda</button></div></footer></>}</motion.div>{modal&&<Suspense fallback={<p className="auth-loading" role="status">Abrindo acesso…</p>}><Auth mode={modal} close={()=>{startAfterAuth.current=null;SM('')}} submit={auth} setMode={SM}
+      recoveryStatus={resetAvailability.isFetching ? 'loading' : resetAvailability.isError ? 'error' :
+        resetAvailability.data?.enabled ? 'available' : 'unavailable'}
+      retryRecovery={() => void resetAvailability.refetch()}
       requestReset={async email => (await api<{message:string}>('/api/v1/auth/password-reset/request', {
         method:'POST',body:JSON.stringify({email}),
       })).message}/></Suspense>}</div>}

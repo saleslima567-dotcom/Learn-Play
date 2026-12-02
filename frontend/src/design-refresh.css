@@ -38,7 +38,7 @@ header {
   border-bottom-color: var(--line);
 }
 .brand { letter-spacing: -.9px; }
-.brand i {
+.brand i, .modal > i {
   background: #87283f;
   border-radius: 10px;
 }
@@ -590,7 +590,24 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 .panel label, .learnlayout > aside > b { color: var(--muted); }
 .auth-loading { position: fixed; inset: auto 16px 16px; z-index: 20; color: var(--ink); }
 
-.auth-reset-link { min-height: 44px; color: var(--purple); }
+.modal .switch button,
+.auth-reset-link {
+  color: var(--purple);
+  font-weight: 700;
+}
+.modal .switch button:hover,
+.auth-reset-link:hover { text-decoration: underline; text-underline-offset: .18em; }
+.auth-reset-link {
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  font-size: .875rem;
+}
+.auth-reset-link--login { display: block; margin: 0 0 6px auto; }
+.auth-recovery-actions { display: flex; flex-wrap: wrap; gap: 0 16px; margin-top: 8px; }
+.auth-reset-link:disabled { opacity: .65; cursor: wait; }
+.modal h2[tabindex="-1"]:focus { outline: none; }
 .password-reset-page { margin: 0 auto; padding: clamp(20px, 7vw, 64px) 16px; max-width: 510px; }
 .password-reset-page .panel { padding: clamp(18px, 5vw, 32px); color: var(--ink); }
 .password-reset-page h1 { margin: 8px 0 10px; font-size: clamp(25px, 6vw, 36px); }
