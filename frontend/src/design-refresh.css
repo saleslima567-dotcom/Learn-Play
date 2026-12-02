@@ -213,7 +213,7 @@ nav button:hover { color: var(--purple); }
 .banner small { color: #e5c4d0; font-size: 13px; }
 .banner button { border-color: #b77d91; font-size: 13px; }
 footer { max-width: 1160px; font-size: 12px; }
-.detail h1, .dash h1, .info-page > h1 { letter-spacing: -.04em; }
+.detail h1, .dash h1 { letter-spacing: -.04em; }
 :root[data-theme="dark"] .tabs button.sel {
   background: #e17a99;
   border-color: #e17a99;
@@ -278,14 +278,14 @@ footer { max-width: 1160px; font-size: 12px; }
 /* Palette completion: legacy surfaces remain coherent with the wine/graphite theme. */
 html, body, .shell { background: var(--page); color: var(--ink); }
 header, nav.show, .modal, .detail aside, .panel, .learnlayout > aside, .quiz,
-.info-card, .emptybox, .mycard, .syllabus, .syllabus > b,
+.emptybox, .mycard, .syllabus, .syllabus > b,
 .learnlayout aside button, .quiz label, .veil .modal {
   background: var(--surface);
   color: var(--ink);
   border-color: var(--line);
 }
 header { background: color-mix(in srgb, var(--surface) 95%, transparent); }
-.brand, .footbrand, .ctitle, .detail h1, .dash h1, .info-page > h1 { color: var(--ink); }
+.brand, .footbrand, .ctitle, .detail h1, .dash h1 { color: var(--ink); }
 .searchicon, .icon, .rowactions button, .search { background: var(--surface-raised); color: var(--ink); }
 .icon:hover, .searchicon:hover { background: var(--accent-soft); color: var(--purple); }
 input, select, textarea, .modal input, .panel input, .panel textarea, .panel select {
@@ -317,19 +317,19 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 .cover small, .cover span { color: #f8e8ed; background: #241a22e8; }
 :root[data-theme="dark"] .cover small,
 :root[data-theme="dark"] .cover span { color: #f8e8ed; }
-.cover.violet, .detailcover.violet, .thumb.violet, .mycover.violet {
+.cover.violet, .detailcover.violet, .thumb.violet, .mycover.violet, .favorite-course-cover.violet {
   background: linear-gradient(145deg, #4c2034, #7f304c);
   color: #ffe1eb;
 }
-.cover.orange, .detailcover.orange, .thumb.orange, .mycover.orange {
+.cover.orange, .detailcover.orange, .thumb.orange, .mycover.orange, .favorite-course-cover.orange {
   background: linear-gradient(145deg, #422528, #77463d);
   color: #ffe1d3;
 }
-.cover.blue, .detailcover.blue, .thumb.blue, .mycover.blue {
+.cover.blue, .detailcover.blue, .thumb.blue, .mycover.blue, .favorite-course-cover.blue {
   background: linear-gradient(145deg, #352539, #604062);
   color: #f1dcfb;
 }
-.cover.green, .detailcover.green, .thumb.green, .mycover.green {
+.cover.green, .detailcover.green, .thumb.green, .mycover.green, .favorite-course-cover.green {
   background: linear-gradient(145deg, #28322e, #405b4c);
   color: #e0f3e5;
 }
@@ -338,8 +338,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 .banner { background: linear-gradient(115deg, #371924, #21151d 70%); border: 1px solid #623044; }
 .banner i { background: #59283b; color: #ffe0e9; }
 .banner button { color: #fff0f3; }
-.info-card > span { background: var(--accent-soft); color: var(--purple); }
-.info-card h2, .panel h2 { color: var(--ink); }
+.panel h2 { color: var(--ink); }
 :focus-visible { outline-color: var(--purple); }
 
 /* Contrast pass — the default theme is warm ivory / wine,
@@ -374,28 +373,32 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 :root:not([data-theme="dark"]) .cover.violet,
 :root:not([data-theme="dark"]) .detailcover.violet,
 :root:not([data-theme="dark"]) .thumb.violet,
-:root:not([data-theme="dark"]) .mycover.violet {
+:root:not([data-theme="dark"]) .mycover.violet,
+:root:not([data-theme="dark"]) .favorite-course-cover.violet {
   background: #f4dbe3;
   color: #7c2946;
 }
 :root:not([data-theme="dark"]) .cover.orange,
 :root:not([data-theme="dark"]) .detailcover.orange,
 :root:not([data-theme="dark"]) .thumb.orange,
-:root:not([data-theme="dark"]) .mycover.orange {
+:root:not([data-theme="dark"]) .mycover.orange,
+:root:not([data-theme="dark"]) .favorite-course-cover.orange {
   background: #f8e0d9;
   color: #8a493c;
 }
 :root:not([data-theme="dark"]) .cover.blue,
 :root:not([data-theme="dark"]) .detailcover.blue,
 :root:not([data-theme="dark"]) .thumb.blue,
-:root:not([data-theme="dark"]) .mycover.blue {
+:root:not([data-theme="dark"]) .mycover.blue,
+:root:not([data-theme="dark"]) .favorite-course-cover.blue {
   background: #eae1ef;
   color: #68466f;
 }
 :root:not([data-theme="dark"]) .cover.green,
 :root:not([data-theme="dark"]) .detailcover.green,
 :root:not([data-theme="dark"]) .thumb.green,
-:root:not([data-theme="dark"]) .mycover.green {
+:root:not([data-theme="dark"]) .mycover.green,
+:root:not([data-theme="dark"]) .favorite-course-cover.green {
   background: #e4eee8;
   color: #375e4b;
 }
@@ -404,7 +407,6 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
   background: #ffffffeb;
   color: #41242e;
 }
-:root:not([data-theme="dark"]) .info-card,
 :root:not([data-theme="dark"]) .emptybox,
 :root:not([data-theme="dark"]) .modal,
 :root:not([data-theme="dark"]) .panel,
