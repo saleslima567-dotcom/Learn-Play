@@ -7,17 +7,44 @@ import { z } from 'zod';
 
 const authSchema=z.object({name:z.string().optional(),email:z.email('Informe um e-mail válido.').max(254,'O e-mail deve ter até 254 caracteres.'),password:z.string().max(128,'A senha deve ter até 128 caracteres.')});
 type AuthFields=z.infer<typeof authSchema>;
-export default function Auth({mode,close,submit,setMode,requestReset,resetAvailable}:{mode:string;close:()=>void;submit:(e:string,p:string,n?:string)=>Promise<void>;setMode:(s:string)=>void;requestReset:(email:string)=>Promise<string>;resetAvailable:boolean}){
+type AuthProps = {
+  mode: string;
+  close: () => void;
+  submit: (email: string, password: string, name?: string) => Promise<void>;
+  setMode: (mode: string) => void;
+  requestReset: (email: string) => Promise<string>;
+  recoveryStatus: 'loading' | 'available' | 'unavailable' | 'error';
+  retryRecovery: () => void;
+};
+
+const recoveryDescriptions: Record<AuthProps['recoveryStatus'], string> = {
+  loading: 'Verificando a recuperação por e-mail…',
+  available: 'Informe o e-mail usado no cadastro.',
+  unavailable: 'A recuperação por e-mail ainda não está disponível.',
+  error: 'Não foi possível verificar a recuperação por e-mail.',
+};
+
+export default function Auth({mode, close, submit, setMode, requestReset, recoveryStatus, retryRecovery}: AuthProps) {
   const [notice, setNotice] = useState('');
   const opener = React.useRef<HTMLElement | null>(null);
+  const title = React.useRef<HTMLHeadingElement>(null);
+  const recovering = mode === 'forgot';
+  const canRequestReset = recoveryStatus === 'available';
   const{register,handleSubmit,setFocus,setError,clearErrors,formState:{errors,isSubmitting}}=useForm<AuthFields>({resolver:zodResolver(authSchema),defaultValues:{name:'',email:'',password:''}});
   useEffect(() => {
     clearErrors();
     setNotice('');
-    setFocus(mode === 'register' ? 'name' : 'email');
-  }, [mode, clearErrors, setFocus]);
+  }, [mode, clearErrors]);
+  useEffect(() => {
+    if (recovering && !canRequestReset) {
+      title.current?.focus();
+    } else {
+      setFocus(mode === 'register' ? 'name' : 'email');
+    }
+  }, [mode, recovering, canRequestReset, setFocus]);
   const go=async(values:AuthFields)=>{
-    if(mode==='forgot'){
+    if (recovering) {
+      if (!canRequestReset) return;
       try{setNotice(await requestReset(values.email))}
       catch(x){setError('root',{message:(x as Error).message})}
       return;
@@ -41,7 +68,8 @@ export default function Auth({mode,close,submit,setMode,requestReset,resetAvaila
       onOpenAutoFocus={event => {
         event.preventDefault();
         opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        setFocus(mode === 'register' ? 'name' : 'email');
+        if (recovering && !canRequestReset) title.current?.focus();
+        else setFocus(mode === 'register' ? 'name' : 'email');
       }}
       onCloseAutoFocus={event => {
         event.preventDefault();
@@ -49,19 +77,28 @@ export default function Auth({mode,close,submit,setMode,requestReset,resetAvaila
         const target = trigger?.isConnected && trigger.getClientRects().length ? trigger : document.querySelector<HTMLElement>('header .brand');
         target?.focus();
       }}>
-    <button className="close" type="button" aria-label="Fechar" onClick={close}><X/></button><i><GraduationCap/></i>
+    <button className="close" type="button" aria-label="Fechar" onClick={close}><X/></button><i aria-hidden="true"><GraduationCap/></i>
     <small className="eyebrow">sua próxima conquista começa aqui</small>
-    <Dialog.Title>{mode==='forgot'?'Recuperar senha':mode==='login'?'bem-vindo de volta.':'crie sua conta.'}</Dialog.Title>
-    <Dialog.Description>{mode==='forgot'?'Informe o e-mail usado no cadastro.':'aprenda no seu ritmo com a LearnPlay.'}</Dialog.Description>
-    {notice ? <p role="status">{notice}</p> : <form noValidate onSubmit={handleSubmit(go)}>
+    <Dialog.Title ref={title} tabIndex={-1}>{recovering?'Recuperar senha':mode==='login'?'bem-vindo de volta.':'crie sua conta.'}</Dialog.Title>
+    <Dialog.Description aria-live={recovering ? 'polite' : undefined}>
+      {recovering ? recoveryDescriptions[recoveryStatus] : 'aprenda no seu ritmo com a LearnPlay.'}
+    </Dialog.Description>
+    {recovering && notice ? <p role="status">{notice}</p>
+      : (!recovering || canRequestReset) && <form noValidate onSubmit={handleSubmit(go)}>
       {mode==='register'&&<label>nome<input required minLength={2} maxLength={100} autoComplete="name" aria-invalid={!!errors.name} {...register('name')}/>{errors.name&&<small className="error" role="alert">{errors.name.message}</small>}</label>}
       <label>e-mail<input required type="email" autoComplete="email" aria-invalid={!!errors.email} {...register('email')}/>{errors.email&&<small className="error" role="alert">{errors.email.message}</small>}</label>
       {mode!=='forgot'&&<label>senha<input required minLength={10} type="password" autoComplete={mode==='login'?'current-password':'new-password'} aria-invalid={!!errors.password} {...register('password')}/>{errors.password&&<small className="error" role="alert">{errors.password.message}</small>}</label>}
+      {mode === 'login' && <button type="button" className="auth-reset-link auth-reset-link--login"
+        onClick={() => setMode('forgot')}>Esqueci minha senha</button>}
       {errors.root&&<small className="error" role="alert">{errors.root.message}</small>}
       <button className="primary wide" disabled={isSubmitting}>{isSubmitting?'aguarde...':mode==='forgot'?'Enviar link':mode==='login'?'entrar':'criar minha conta'}　→</button>
     </form>}
-    {mode==='login'&&resetAvailable&&<button type="button" className="back auth-reset-link" onClick={()=>setMode('forgot')}>Esqueci minha senha</button>}
-    {mode==='forgot'&&<button type="button" className="back auth-reset-link" onClick={()=>setMode('login')}>Voltar para entrar</button>}
+    {recovering && <div className="auth-recovery-actions">
+      {recoveryStatus === 'error' && <button type="button" className="auth-reset-link"
+        onClick={retryRecovery}>Tentar novamente</button>}
+      <button type="button" className="auth-reset-link" disabled={isSubmitting}
+        onClick={() => setMode('login')}>Voltar para entrar</button>
+    </div>}
     {mode!=='forgot'&&<small className="switch">{mode==='login'?'ainda não tem conta?':'já tem conta?'} <button type="button" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'crie agora':'entrar'}</button></small>}
     {['localhost','127.0.0.1'].includes(window.location.hostname)&&<div className="demo"><b>contas para teste local</b><span>aluno: aluna@learnplay.local · Aluno12345!</span><span>professor: professor@learnplay.local · Professor123!</span><span>admin: admin@learnplay.local · Admin123456!</span></div>}
   </Dialog.Content></Dialog.Overlay></Dialog.Portal>
