@@ -17,6 +17,7 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tan
 import'./index.css';import'./features/learning-experience.css';import'./style.css';import'./design-refresh.css';import'./motion.css';
 import './features/trails.css';
 const Auth = lazy(() => import('./features/Auth'));
+const ConfirmEmail = lazy(() => import('./features/ConfirmEmail'));
 const ResetPassword = lazy(() => import('./features/ResetPassword'));
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1, refetchOnWindowFocus: false } } });
 let csrf='';
@@ -31,8 +32,9 @@ const resetAvailability = useQuery({
   staleTime: 0,
 });
 useEffect(() => {
-  if (new URLSearchParams(location.search).get('entrar') === '1') {
-    SM('login');
+  const params = new URLSearchParams(location.search);
+  if (params.get('entrar') === '1' || params.get('cadastro') === '1') {
+    SM(params.get('cadastro') === '1' ? 'register' : 'login');
     window.history.replaceState(null, '', location.pathname);
   }
 }, []);
@@ -124,9 +126,9 @@ const rememberLesson = React.useCallback((courseId: string, lesson: L) => {
 }, []);
 useScrollReveal(`${loading}:${view}:${course?.id ?? ''}`);
 async function open(id:string, lesson?:string){try{const detail=await api<C>(`/api/v1/courses/${id}`);
-  setSelectedLesson(lesson);SActive(detail);if(view==='learn')SV('home');scrollTo(0,0)}catch(e){note((e as Error).message)}}async function auth(email: string, password: string, name?: string) {
-  const d = await api<{user: U; csrf_token: string}>(name ? '/api/v1/auth/register' : '/api/v1/auth/login', {
-    method: 'POST', body: JSON.stringify({email, password, ...(name ? {name} : {})}),
+  setSelectedLesson(lesson);SActive(detail);if(view==='learn')SV('home');scrollTo(0,0)}catch(e){note((e as Error).message)}}async function auth(email: string, password: string) {
+  const d = await api<{user: U; csrf_token: string}>('/api/v1/auth/login', {
+    method: 'POST', body: JSON.stringify({email, password}),
   });
   csrf = d.csrf_token;
   const pending = startAfterAuth.current;
@@ -281,6 +283,9 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
       recoveryStatus={resetAvailability.isFetching ? 'loading' : resetAvailability.isError ? 'error' :
         resetAvailability.data?.enabled ? 'available' : 'unavailable'}
       retryRecovery={() => void resetAvailability.refetch()}
+      requestRegistration={async email => (await api<{message:string}>('/api/v1/auth/registration-email/request', {
+        method: 'POST', body: JSON.stringify({email}),
+      })).message}
       requestReset={async email => (await api<{message:string}>('/api/v1/auth/password-reset/request', {
         method:'POST',body:JSON.stringify({email}),
       })).message}/></Suspense>}</div>}
@@ -407,7 +412,10 @@ function Admin({note,currentUserId}:{note:(s:string)=>void;currentUserId:string}
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}>{location.pathname === '/redefinir-senha'
   ? <Suspense fallback={<p role="status">Abrindo redefinição…</p>}><ResetPassword confirm={(token,password) =>
       api('/api/v1/auth/password-reset/confirm',{method:'POST',body:JSON.stringify({token,password})})}/></Suspense>
-  : <App/>}</QueryClientProvider>);
+  : location.pathname === '/confirmar-email'
+    ? <Suspense fallback={<p role="status">Abrindo cadastro…</p>}><ConfirmEmail complete={(token, name, password) =>
+        api('/api/v1/auth/register', {method:'POST', body:JSON.stringify({token, name, password})})}/></Suspense>
+    : <App/>}</QueryClientProvider>);
 
 
 

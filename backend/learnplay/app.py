@@ -27,7 +27,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from .demo_payments import METHODS, payment_qr, payment_receipt
 from .name_moderation import has_offensive_email, has_offensive_name, has_offensive_password
-from .reset_mail import reset_mail_enabled, send_reset_email
+from .reset_mail import reset_mail_enabled, send_registration_email, send_reset_email
 
 
 db = SQLAlchemy()
@@ -68,8 +68,15 @@ class PasswordReset(db.Model):
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
 
 
+class RegistrationEmail(db.Model):
+    email = db.Column(db.String(254), primary_key=True)
+    token_digest = db.Column(db.String(64), nullable=False, unique=True)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
+
+
 RESET_TTL_MINUTES = 30
-RESET_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
+REGISTRATION_TTL_MINUTES = 60
+EMAIL_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 
 
 class RateLimitBucket(db.Model):
@@ -463,6 +470,10 @@ def create_app(test_config=None):
             buckets = [('csrf-ip', ip, 60)]
         elif path == '/api/v1/auth/register':
             buckets = [('register-ip', ip, 10)]
+        elif path == '/api/v1/auth/registration-email/request':
+            email = data.get('email', '')
+            email = email.strip().lower()[:254] if isinstance(email, str) else ''
+            buckets = [('register-email-ip', ip, 15), ('register-email-address', email, 3)]
         elif path == '/api/v1/auth/login':
             email = data.get('email', '')
             email = email.strip().lower()[:254] if isinstance(email, str) else ''
@@ -497,7 +508,7 @@ def create_app(test_config=None):
     def set_security_headers(response):
         response.headers['X-Content-Type-Options'] = 'nosniff'
         certificate_verification = request.path.startswith('/certificados/verificar/')
-        private_document = certificate_verification or request.path == '/redefinir-senha'
+        private_document = certificate_verification or request.path in ('/redefinir-senha', '/confirmar-email')
         response.headers['Referrer-Policy'] = 'no-referrer' if private_document else 'same-origin'
         if private_document:
             response.headers['X-Robots-Tag'] = 'noindex, nofollow'
@@ -517,6 +528,7 @@ def create_app(test_config=None):
         return response
 
     @app.get('/')
+    @app.get('/confirmar-email')
     @app.get('/redefinir-senha')
     def frontend_index():
         return send_from_directory(os.path.join(app.root_path, 'static'), 'index.html')
@@ -579,37 +591,96 @@ def create_app(test_config=None):
             return session_cookie(response, raw)
         return jsonify(csrf_token=csrf_value)
 
+    @app.post('/api/v1/auth/registration-email/request')
+    def request_registration_email():
+        if not reset_mail_enabled(app.config):
+            return problem(503, 'O envio de links para cadastro está temporariamente indisponível.')
+        data = request.get_json(silent=True) or {}
+        value = data.get('email')
+        email = value.strip().lower() if isinstance(value, str) else ''
+        local, _, domain = email.rpartition('@')
+        label = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+        atom = r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+"
+        if (len(email) > 254 or not 1 <= len(local) <= 64
+                or not re.fullmatch(rf'{atom}(?:\.{atom})*', local)
+                or not re.fullmatch(rf'{label}(?:\.{label})+', domain)):
+            return problem(422, 'Informe um e-mail válido.')
+        if has_offensive_email(email):
+            return problem(422, 'Use um e-mail sem termos ofensivos antes do @.')
+
+        response = make_response(jsonify(message=(
+            'Se este e-mail puder ser usado no cadastro, você receberá um link para criar sua conta. '
+            'Confira também a pasta de spam. Se já tem conta, entre ou recupere a senha.'
+        )), 202)
+
+        @response.call_on_close
+        def deliver_after_response():
+            # Keep provider latency and existing-account checks out of the public response.
+            with app.app_context():
+                if User.query.filter_by(email=email).first():
+                    return
+                raw = secrets.token_urlsafe(32)
+                digest = token_hash(raw)
+                now = now_utc()
+                table = RegistrationEmail.__table__
+                db.session.execute(delete(table).where(table.c.expires_at <= now))
+                statement = insert_for_database(RegistrationEmail).values(
+                    email=email, token_digest=digest, expires_at=now + timedelta(minutes=REGISTRATION_TTL_MINUTES),
+                )
+                db.session.execute(statement.on_conflict_do_update(
+                    index_elements=['email'],
+                    set_={'token_digest': statement.excluded.token_digest, 'expires_at': statement.excluded.expires_at},
+                ))
+                db.session.commit()
+                link = f"{app.config['PUBLIC_APP_ORIGIN']}/confirmar-email#token={raw}"
+                try:
+                    send_registration_email(app.config['BREVO_API_KEY'], app.config['PASSWORD_RESET_FROM_EMAIL'],
+                                            email, link, REGISTRATION_TTL_MINUTES)
+                except (OSError, ValueError):
+                    db.session.execute(delete(table).where(table.c.token_digest == digest))
+                    db.session.commit()
+                    app.logger.warning('LearnPlay registration email was not accepted by the provider')
+
+        return response
+
     @app.post('/api/v1/auth/register')
     def register():
         data = request.get_json(silent=True) or {}
-        if not all(isinstance(data.get(field), str) for field in ('name', 'email', 'password')):
+        raw = data.get('token')
+        invalid = 'O link de cadastro é inválido, expirou ou já foi usado. Solicite outro link.'
+        if not isinstance(raw, str) or not EMAIL_TOKEN.fullmatch(raw):
+            return problem(400, invalid)
+        if not all(isinstance(data.get(field), str) for field in ('name', 'password')):
             return problem(422, 'Campos de cadastro inválidos')
-        name, email, password = data['name'].strip(), data['email'].strip().lower(), data['password']
-        if len(name) < 2 or len(name) > 100 or not 3 <= len(email) <= 254 or email.count('@') != 1 or not all(email.split('@')) or any(c.isspace() for c in email) or len(password) < 10 or len(password) > 128:
-            return problem(422, 'Informe nome, e-mail válido e senha entre 10 e 128 caracteres')
-        if '\x00' in name or '\x00' in email:
-            return problem(422, 'Nome ou e-mail inválido')
-        if any(unicodedata.category(char) == 'Cs' for char in name + email + password):
-            return problem(422, 'Informe um nome, um e-mail e uma senha válidos.')
+        name, password = data['name'].strip(), data['password']
+        if not 2 <= len(name) <= 100 or not 10 <= len(password) <= 128:
+            return problem(422, 'Informe seu nome completo e uma senha entre 10 e 128 caracteres.')
+        if '\x00' in name or any(unicodedata.category(char) == 'Cs' for char in name + password):
+            return problem(422, 'Informe um nome e uma senha válidos.')
         if has_offensive_name(name):
             return problem(422, 'Escolha um nome sem termos ofensivos.')
-        if has_offensive_email(email):
-            return problem(422, 'Use um e-mail sem termos ofensivos antes do @.')
         if has_offensive_password(password):
             return problem(422, 'Escolha uma senha sem termos ofensivos.')
+        table = RegistrationEmail.__table__
+        email = db.session.execute(delete(table).where(
+            table.c.token_digest == token_hash(raw), table.c.expires_at > now_utc(),
+        ).returning(table.c.email)).scalar()
+        if email is None:
+            return problem(400, invalid)
         statement = insert_for_database(User).values(
             name=name, email=email, password_hash=generate_password_hash(password, method='scrypt'),
         )
         user_id = db.session.execute(statement.on_conflict_do_nothing(index_elements=['email'])
                                      .returning(User.id)).scalar()
         if user_id is None:
-            return problem(409, 'Este e-mail já está cadastrado')
-        raw, csrf_value = establish_session(user_id)
+            db.session.commit()
+            return problem(400, invalid)
+        raw_session, csrf_value = establish_session(user_id)
         db.session.commit()
         user = db.session.get(User, user_id)
         response = jsonify(user=user.public(), csrf_token=csrf_value)
         response.status_code = 201
-        return session_cookie(response, raw)
+        return session_cookie(response, raw_session)
 
     @app.post('/api/v1/auth/login')
     def login():
@@ -693,7 +764,7 @@ def create_app(test_config=None):
         if has_offensive_password(password):
             return problem(422, 'Escolha uma senha sem termos ofensivos.')
         invalid = 'O link é inválido, expirou ou já foi usado. Solicite outro link.'
-        if not isinstance(raw, str) or not RESET_TOKEN.fullmatch(raw):
+        if not isinstance(raw, str) or not EMAIL_TOKEN.fullmatch(raw):
             return problem(400, invalid)
         digest = token_hash(raw)
         reset = db.session.get(PasswordReset, digest)

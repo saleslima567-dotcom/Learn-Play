@@ -30,10 +30,40 @@ paths:
                 properties:
                   user: { $ref: '#/components/schemas/User' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/registration-email/request:
+    post:
+      tags: [Auth]
+      summary: Solicitar link de confirmação para cadastro
+      description: A resposta é genérica para endereços válidos. Apenas endereços disponíveis recebem um link, que expira em 60 minutos.
+      security: [{ CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        '202':
+          description: Solicitação recebida
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: { type: string }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { description: Limite de solicitações atingido }
+        '503': { description: Envio de e-mail indisponível }
   /auth/register:
     post:
       tags: [Auth]
-      summary: Registrar conta de aluno
+      summary: Concluir cadastro de aluno com confirmação de e-mail
+      description: O e-mail da conta é o endereço associado ao token de uso único.
       security: [{ CsrfToken: [] }]
       requestBody:
         required: true
@@ -43,17 +73,19 @@ paths:
               $ref: '#/components/schemas/RegisterRequest'
       responses:
         '201':
-          description: Conta criada
+          description: Conta criada e sessão iniciada
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '403':
-          $ref: '#/components/responses/Forbidden'
+                type: object
+                required: [user, csrf_token]
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+                  csrf_token: { type: string, minLength: 32 }
+        '400': { description: Link inválido, expirado ou já usado }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { description: Limite de solicitações atingido }
   /auth/csrf:
     get:
       tags: [Auth]
@@ -878,10 +910,10 @@ components:
     RegisterRequest:
       type: object
       additionalProperties: false
-      required: [name, email, password]
+      required: [name, token, password]
       properties:
-        name: { type: string, minLength: 2, maxLength: 120 }
-        email: { type: string, format: email, maxLength: 254 }
+        name: { type: string, minLength: 2, maxLength: 100 }
+        token: { type: string, minLength: 43, maxLength: 43 }
         password: { type: string, format: password, minLength: 10, maxLength: 128 }
     User:
       type: object

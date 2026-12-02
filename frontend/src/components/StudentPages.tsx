@@ -92,7 +92,7 @@ const helpGroups = [
   {
     title: 'Conta e acesso',
     questions: [
-      { question: 'Como crio minha conta?', answer: 'Selecione Criar conta e preencha seu nome completo, e-mail e senha. Use um e-mail ao qual você tenha acesso.' },
+      { question: 'Como crio minha conta?', answer: 'Selecione Criar conta e informe seu e-mail. Abra o link na sua caixa de entrada para confirmar o endereço e definir seu nome e sua senha.' },
       { question: 'Como recupero minha senha?', answer: 'Selecione Esqueci minha senha e informe o e-mail do cadastro. Se o envio estiver disponível, abra o link recebido para escolher uma nova senha. Se a mensagem demorar, confira também a pasta de spam.' },
     ],
   },

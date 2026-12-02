@@ -1,4 +1,4 @@
-"""Transport for password-reset links via the Brevo transactional API."""
+"""Transport for LearnPlay account emails via the Brevo transactional API."""
 from html import escape
 import json
 from urllib.parse import urlsplit
@@ -24,20 +24,35 @@ def reset_mail_enabled(config):
 
 
 def send_reset_email(key, sender, recipient, link, expires_minutes):
+    send_account_email(
+        key, sender, recipient, link, expires_minutes,
+        'Redefina sua senha no LearnPlay', 'Redefinir minha senha',
+        'Recebemos uma solicitação para redefinir sua senha no LearnPlay.',
+    )
+
+
+def send_registration_email(key, sender, recipient, link, expires_minutes):
+    send_account_email(
+        key, sender, recipient, link, expires_minutes,
+        'Confirme seu e-mail no LearnPlay', 'Confirmar e-mail e criar conta',
+        'Abra o link para confirmar seu e-mail e concluir o cadastro no LearnPlay.',
+    )
+
+
+def send_account_email(key, sender, recipient, link, expires_minutes, subject, action, intro):
+    expiration = (
+        f'O link expira em {expires_minutes} minutos e pode ser usado uma vez. '
+        'Se você não fez essa solicitação, ignore esta mensagem.'
+    )
     payload = {
         'sender': {'name': 'LearnPlay', 'email': sender},
         'to': [{'email': recipient}],
-        'subject': 'Redefina sua senha no LearnPlay',
-        'textContent': (
-            f'Redefina sua senha neste endereço: {link}\n\n'
-            f'O link expira em {expires_minutes} minutos e pode ser usado uma vez. '
-            'Se você não solicitou a alteração, ignore esta mensagem.'
-        ),
+        'subject': subject,
+        'textContent': f'{intro}\n\n{action}: {link}\n\n{expiration}',
         'htmlContent': (
-            '<p>Recebemos uma solicitação para redefinir sua senha no LearnPlay.</p>'
-            f'<p><a href="{escape(link, quote=True)}">Redefinir minha senha</a></p>'
-            f'<p>O link expira em {expires_minutes} minutos e pode ser usado uma vez. '
-            'Se você não solicitou a alteração, ignore esta mensagem.</p>'
+            f'<p>{escape(intro)}</p>'
+            f'<p><a href="{escape(link, quote=True)}">{escape(action)}</a></p>'
+            f'<p>{escape(expiration)}</p>'
         ),
     }
     request = Request('https://api.brevo.com/v3/smtp/email', data=json.dumps(payload).encode(),

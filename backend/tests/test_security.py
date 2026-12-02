@@ -31,7 +31,7 @@ def test_malformed_json_body_and_request_limit(client):
     headers = {'X-CSRF-Token':token}
     assert client.post('/api/v1/auth/register', json=['invalid'], headers=headers).status_code == 422
     assert client.post('/api/v1/auth/register', json={'name': 'Test', 'email': 'test@example.com','password': 'x'*140000}, headers=headers).status_code == 413
-    assert client.post('/api/v1/auth/register', json={'name':{},'email':'test@example.com','password':'long-test-password'}, headers=headers).status_code == 422
+    assert client.post('/api/v1/auth/register', json={'name':{},'token':'A' * 43,'password':'long-test-password'}, headers=headers).status_code == 422
 
 def test_api_headers(client):
     response = client.get('/api/v1/courses')
@@ -93,19 +93,19 @@ def reset_post(client, action, data, buffered=True):
                        headers={'X-CSRF-Token': csrf(client)}, buffered=buffered)
 
 
-def make_reset_account(client, email):
+def make_reset_account(client, registration_token, email):
     response = client.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(client)}, json={
-        'name': 'Conta de recuperação', 'email': email, 'password': 'Original123!',
+        'name': 'Conta de recuperação', 'token': registration_token(client, email), 'password': 'Original123!',
     })
     assert response.status_code == 201
 
 
-def test_password_recovery_updates_login_and_revokes_sessions(reset_client):
+def test_password_recovery_updates_login_and_revokes_sessions(reset_client, registration_token):
     from learnplay.app import PasswordReset
 
     client, sent = reset_client
     email = 'aluno-recuperacao@example.com'
-    make_reset_account(client, email)
+    make_reset_account(client, registration_token, email)
     sender = client.application.test_client()
     missing = reset_post(sender, 'request', {'email': 'desconhecido@example.com'})
     known = reset_post(sender, 'request', {'email': email}, buffered=False)
@@ -141,7 +141,10 @@ def test_password_recovery_expiration_and_legacy_accounts(reset_client):
 
     client, sent = reset_client
     email = 'expira@example.com'
-    make_reset_account(client, email)
+    with client.application.app_context():
+        db.session.add(User(name='Conta anterior à confirmação', email=email,
+                            password_hash=generate_password_hash('Original123!')))
+        db.session.commit()
     assert reset_post(client, 'request', {'email': 'admin@learnplay.local'}).status_code == 202
     assert not sent
     assert reset_post(client, 'request', {'email': email}).status_code == 202
@@ -161,14 +164,12 @@ def test_password_recovery_stays_disabled_without_email_provider(client):
 
 
 @pytest.mark.parametrize(('field', 'value', 'message'), [
-    ('email', 'MEU.PAU123@example.com', 'Use um e-mail sem termos ofensivos antes do @.'),
-    ('email', 'meupau123@example.com', 'Use um e-mail sem termos ofensivos antes do @.'),
     ('password', 'Meu-PÁU12345!', 'Escolha uma senha sem termos ofensivos.'),
     ('password', 'Merda12345678!', 'Escolha uma senha sem termos ofensivos.'),
     ('password', 'Exemplo connard 123!', 'Escolha uma senha sem termos ofensivos.'),
 ])
-def test_registration_rejects_offensive_new_credentials(client, field, value, message):
-    payload = {'name': 'João Pinto', 'email': 'joao.pinto@example.test', 'password': 'Pista Segura 283!'}
+def test_registration_rejects_offensive_new_credentials(client, registration_token, field, value, message):
+    payload = {'name': 'João Pinto', 'token': registration_token(client, 'joao.pinto@example.test'), 'password': 'Pista Segura 283!'}
     headers = {'X-CSRF-Token': csrf(client)}
     rejected = client.post('/api/v1/auth/register', json={**payload, field: value}, headers=headers)
     assert rejected.status_code == 422
@@ -179,7 +180,7 @@ def test_registration_rejects_offensive_new_credentials(client, field, value, me
     assert client.post('/api/v1/auth/register', json=payload, headers=headers).status_code == 201
 
 
-def test_moderation_keeps_existing_login_and_ignores_email_domain(client):
+def test_moderation_keeps_existing_login(client, registration_token):
     email = 'meu.pau@example.test'
     password = 'Meu-Páu123456!'
     with client.application.app_context():
@@ -189,6 +190,113 @@ def test_moderation_keeps_existing_login_and_ignores_email_domain(client):
                            headers={'X-CSRF-Token': csrf(client)})
     assert response.status_code == 200
     response = client.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(client)}, json={
-        'name': 'Pau Gasol', 'email': 'pau.gasol@meupau.example', 'password': 'Pista segura 456!',
+        'name': 'Pau Gasol', 'token': registration_token(client, 'pau.gasol@meupau.example'), 'password': 'Pista segura 456!',
     })
     assert response.status_code == 201
+
+
+@pytest.fixture
+def registration_client(client, monkeypatch):
+    from importlib import import_module
+    module = import_module('learnplay.app')
+    sent = []
+    monkeypatch.setattr(module, 'send_registration_email', lambda *args: sent.append(args))
+    client.application.config.update(
+        BREVO_API_KEY='mock-key', PASSWORD_RESET_FROM_EMAIL='test@example.com',
+        PUBLIC_APP_ORIGIN='https://learnplay.example',
+    )
+    return client, sent
+
+
+def request_registration(client, email, buffered=True):
+    return client.post('/api/v1/auth/registration-email/request', json={'email': email},
+                       headers={'X-CSRF-Token': csrf(client)}, buffered=buffered)
+
+
+def finish_registration(client, token, **fields):
+    data = {'token': token, 'name': 'Aluno de teste', 'password': 'Senha segura 123!', **fields}
+    return client.post('/api/v1/auth/register', json=data, headers={'X-CSRF-Token': csrf(client)})
+
+
+def test_registration_requires_access_to_inbox(registration_client):
+    from learnplay.app import RegistrationEmail
+
+    client, sent = registration_client
+    email = 'Aluno+Curso@Example.com'
+    known = request_registration(client, 'admin@learnplay.local')
+    requested = request_registration(client, email, buffered=False)
+    assert requested.status_code == known.status_code == 202
+    assert requested.json == known.json
+    assert not sent
+    requested.close()
+    _, _, address, link, ttl = sent[0]
+    assert address == email.lower()
+    assert link.startswith('https://learnplay.example/confirmar-email#token=') and ttl == 60
+    token = link.split('#token=')[1]
+    with client.application.app_context():
+        assert not User.query.filter_by(email=email.lower()).first()
+        assert RegistrationEmail.query.one().token_digest != token
+    assert finish_registration(client, None, email=email).status_code == 400
+    assert client.get('/api/v1/me').status_code == 401
+    assert client.post('/api/v1/auth/register', json={'token': token}).status_code == 403
+
+    other_browser = client.application.test_client()
+    completed = finish_registration(other_browser, token, email='nao-confirmado@example.com')
+    assert completed.status_code == 201
+    assert completed.json['user']['email'] == email.lower()
+    assert other_browser.get('/api/v1/me').status_code == 200
+    assert client.get('/api/v1/me').status_code == 401
+    assert finish_registration(client, token).status_code == 400
+    with client.application.app_context():
+        assert RegistrationEmail.query.count() == 0
+        assert not User.query.filter_by(email='nao-confirmado@example.com').first()
+
+
+def test_registration_resend_expiration_and_limits(registration_client):
+    from learnplay.app import RegistrationEmail
+
+    client, sent = registration_client
+    email = 'aluno@example.com'
+    assert request_registration(client, email).status_code == 202
+    assert request_registration(client, email.upper()).status_code == 202
+    old, latest = [message[3].split('#token=')[1] for message in sent]
+    assert finish_registration(client, old).status_code == 400
+    with client.application.app_context():
+        RegistrationEmail.query.one().expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.session.commit()
+    assert finish_registration(client, latest).status_code == 400
+    assert request_registration(client, email).status_code == 202
+    assert request_registration(client, email).status_code == 429
+    assert len(sent) == 3
+
+
+def test_registration_validates_email_format_and_moderates_local_part(registration_client):
+    client, sent = registration_client
+    for invalid in ('aluno@', 'aluno@exemplo', 'ana..maria@example.com', 'aluno@-example.com'):
+        assert request_registration(client, invalid).status_code == 422
+    for offensive in ('MEU.PAU123@example.com', 'meupau123@example.com'):
+        response = request_registration(client, offensive)
+        assert response.status_code == 422
+        assert response.json['detail'] == 'Use um e-mail sem termos ofensivos antes do @.'
+    assert not sent
+    assert request_registration(client, 'pau.gasol@meupau.example').status_code == 202
+    assert len(sent) == 1
+
+
+def test_registration_unavailable_without_mail_service(client):
+    assert request_registration(client, 'aluno@example.com').status_code == 503
+    assert finish_registration(client, None).status_code == 400
+
+
+def test_registration_provider_failure_does_not_leave_a_token(registration_client, monkeypatch):
+    from importlib import import_module
+    from learnplay.app import RegistrationEmail
+
+    client, _ = registration_client
+    def fail_delivery(*_args):
+        raise OSError('provider unavailable')
+
+    monkeypatch.setattr(import_module('learnplay.app'), 'send_registration_email', fail_delivery)
+    assert request_registration(client, 'aluno@example.com').status_code == 202
+    with client.application.app_context():
+        assert RegistrationEmail.query.count() == 0
