@@ -25,7 +25,7 @@ Configure o envio pela API HTTPS da Brevo. Verifique um remetente em **Senders, 
 | `PASSWORD_RESET_FROM_EMAIL` | E-mail remetente verificado |
 | `PUBLIC_APP_ORIGIN` | `https://learnplay-lzk9.onrender.com` |
 
-A configuração é lida na inicialização do serviço. Após o deploy, confira a entrega e o login com a nova senha usando uma conta própria. O aviso da tela é genérico para endereços existentes e inexistentes. O token bruto fica apenas no link enviado e na memória durante a operação. O banco guarda o hash. Em produção, não inclua tokens em logs nem publique a chave da Brevo.
+O botão **Esqueci minha senha** fica visível no login. Até o envio ser configurado, a tela informa que a recuperação está indisponível. A configuração é lida na inicialização do serviço. Após o deploy, confira a entrega e o login com a nova senha usando uma conta própria. O aviso da tela é genérico para endereços existentes e inexistentes. O token bruto fica apenas no link enviado e na memória durante a operação. O banco guarda o hash. Em produção, não inclua tokens em logs nem publique a chave da Brevo.
 
 Quando o Brevo falha temporariamente, o LearnPlay registra a tentativa e tenta reenviar o mesmo link enquanto ele estiver válido. O Gunicorn processa a fila durante o funcionamento do serviço.
 
