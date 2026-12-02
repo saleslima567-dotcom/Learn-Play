@@ -1,9 +1,11 @@
 # Python / backend/learnplay/app.py / Python 3.12 + Flask / LearnPlay REST API
 from __future__ import annotations
 
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 import hashlib
 import hmac
 import ipaddress
+import json
 import re
 import time
 import unicodedata
@@ -14,13 +16,15 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from functools import wraps
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from flask import Flask, current_app, g, jsonify, make_response, render_template, request, send_file, send_from_directory, url_for
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import UniqueConstraint, and_, case, delete, func, update
+from sqlalchemy import UniqueConstraint, and_, case, delete, event, func, or_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import selectinload
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -32,6 +36,14 @@ from .reset_mail import reset_mail_enabled, send_reset_email
 
 
 db = SQLAlchemy()
+MIN_NEW_PASSWORD_LENGTH = 15
+MAX_PASSWORD_LENGTH = 128
+NEW_PASSWORD_MESSAGE = f'Use de {MIN_NEW_PASSWORD_LENGTH} a {MAX_PASSWORD_LENGTH} caracteres.'
+
+
+def has_new_password_length(password):
+    return (isinstance(password, str) and MIN_NEW_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH
+            and not any(unicodedata.category(char) == 'Cs' for char in password))
 
 
 def now_utc():
@@ -67,6 +79,14 @@ class PasswordReset(db.Model):
     token_digest = db.Column(db.String(64), primary_key=True)
     user_id = db.Column(db.String(36), db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True)
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
+
+
+class PasswordResetDelivery(db.Model):
+    id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id = db.Column(db.String(36), db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    next_attempt_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
 
 
 RESET_TTL_MINUTES = 30
@@ -171,6 +191,37 @@ DEMO_COURSE_INSTRUCTORS = {
 }
 
 
+CATALOG_GOALS = {
+    'Programação': 'Aprender a programar',
+    'Design': 'Desenhar interfaces',
+    'Tecnologia': 'Usar ferramentas de tecnologia',
+    'Negócios': 'Desenvolver habilidades de negócio',
+}
+CATALOG_ACCENTS = 'ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑáàâãäéèêëíìîïóòôõöúùûüçñ'
+CATALOG_PLAIN = 'AAAAAEEEEIIIIOOOOOUUUUCNaaaaaeeeeiiiiooooouuuucn'
+
+
+def catalog_fold(value):
+    return ''.join(char for char in unicodedata.normalize('NFD', value.lower())
+                   if not unicodedata.combining(char))
+
+
+def encode_course_cursor(course):
+    return urlsafe_b64encode(json.dumps([course.title, course.id]).encode()).decode()
+
+
+def decode_course_cursor(cursor):
+    try:
+        if len(cursor) > 1400:
+            raise ValueError
+        title, course_id = json.loads(urlsafe_b64decode(cursor))
+        if not isinstance(title, str) or len(title) > 140 or '\x00' in title or str(uuid.UUID(course_id)) != course_id:
+            raise ValueError
+        return title, course_id
+    except (TypeError, ValueError, AttributeError):
+        raise InvalidField('Marcador de página inválido') from None
+
+
 class Course(db.Model):
     id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     instructor_id = db.Column(db.String(36), db.ForeignKey('user.id'), nullable=False)
@@ -199,7 +250,8 @@ class Course(db.Model):
         if details:
             data['lessons'] = [x.public() for x in lessons]
             assessment = Assessment.query.filter_by(course_id=self.id).first()
-            data['assessment'] = assessment.public() if assessment else None
+            current = (latest_assessment_revision(assessment.id) or assessment) if assessment else None
+            data['assessment'] = current.public() if current else None
         return data
 
 
@@ -237,6 +289,13 @@ class Enrollment(db.Model):
     def public(self):
         return {'id': self.id, 'course_id': self.course_id, 'course': self.course.public(), 'status': self.status,
                 'created_at': self.created_at.isoformat(), 'progress_percent': progress_for(self.student_id, self.course_id)}
+
+
+class IssuedCertificate(db.Model):
+    enrollment_id = db.Column(db.String(36), db.ForeignKey('enrollment.id', ondelete='CASCADE'), primary_key=True)
+    holder_name = db.Column(db.String(100), nullable=False)
+    course_title = db.Column(db.String(140), nullable=False)
+    issued_at = db.Column(db.DateTime(timezone=True), nullable=False, default=now_utc)
 
 
 class SharedCertificate(db.Model):
@@ -311,6 +370,40 @@ class AssessmentAttempt(db.Model):
     attempt_number = db.Column(db.Integer, nullable=False)
     score = db.Column(db.Integer, nullable=False)
     submitted_at = db.Column(db.DateTime(timezone=True), nullable=False, default=now_utc)
+
+
+class AssessmentRevision(db.Model):
+    __table_args__ = (UniqueConstraint('assessment_id', 'version', name='uq_assessment_revision_version'),)
+    id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    assessment_id = db.Column(db.String(36), db.ForeignKey('assessment.id', ondelete='CASCADE'), nullable=False)
+    version = db.Column(db.Integer, nullable=False)
+    title = db.Column(db.String(140), nullable=False)
+    passing_score = db.Column(db.Integer, nullable=False)
+    max_attempts = db.Column(db.Integer, nullable=False)
+    questions = db.Column(db.JSON, nullable=False)
+
+    def public(self):
+        return {'id': self.id, 'title': self.title, 'passing_score': self.passing_score,
+                'max_attempts': self.max_attempts, 'questions': [
+                    {key: row[key] for key in ('id', 'prompt', 'options')} for row in self.questions
+                ]}
+
+
+class AssessmentRevisionAttempt(db.Model):
+    __table_args__ = (
+        UniqueConstraint('revision_id', 'student_id', 'attempt_number', name='uq_assessment_revision_attempt'),
+    )
+    id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    revision_id = db.Column(db.String(36), db.ForeignKey('assessment_revision.id', ondelete='CASCADE'), nullable=False)
+    student_id = db.Column(db.String(36), db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False)
+    attempt_number = db.Column(db.Integer, nullable=False)
+    score = db.Column(db.Integer, nullable=False)
+    submitted_at = db.Column(db.DateTime(timezone=True), nullable=False, default=now_utc)
+
+
+def latest_assessment_revision(assessment_id):
+    return (AssessmentRevision.query.filter_by(assessment_id=assessment_id)
+            .order_by(AssessmentRevision.version.desc()).first())
 
 
 class DemoPayment(db.Model):
@@ -394,6 +487,76 @@ def insert_for_database(model):
     return insert(model)
 
 
+def deliver_reset_email(app, delivery_id):
+    with app.app_context():
+        now = now_utc()
+        delivery = db.session.get(PasswordResetDelivery, delivery_id)
+        if not delivery:
+            return
+        user = db.session.get(User, delivery.user_id, with_for_update={'read': True, 'key_share': True})
+        if not user or user.status != 'active':
+            db.session.delete(delivery)
+            db.session.commit()
+            return
+        claimed = db.session.execute(
+            update(PasswordResetDelivery).where(
+                PasswordResetDelivery.id == delivery_id,
+                PasswordResetDelivery.next_attempt_at <= now,
+                PasswordResetDelivery.expires_at > now,
+                PasswordResetDelivery.attempts < 3,
+            ).values(attempts=PasswordResetDelivery.attempts + 1, next_attempt_at=now + timedelta(minutes=1))
+            .returning(PasswordResetDelivery.attempts, PasswordResetDelivery.expires_at)
+            .execution_options(synchronize_session=False)
+        ).one_or_none()
+        if not claimed:
+            return
+
+        attempts, expiry = claimed
+        key = app.config['BREVO_API_KEY']
+        # The random delivery ID and a purpose-specific secret reproduce the same link
+        # on retry. The database stores only its digest, never the raw token.
+        secret = hmac.digest(key.encode(), b'learnplay:password-reset:delivery-key:v1', 'sha256')
+        raw = urlsafe_b64encode(hmac.digest(secret, delivery_id.encode(), 'sha256')).decode().rstrip('=')
+        digest = token_hash(raw)
+        reset = insert_for_database(PasswordReset).values(
+            token_digest=digest, user_id=user.id, expires_at=expiry,
+        ).on_conflict_do_nothing(index_elements=['token_digest'])
+        db.session.execute(reset)
+        recipient = user.email
+        db.session.commit()
+
+        expires_at = expiry if expiry.tzinfo else expiry.replace(tzinfo=timezone.utc)
+        minutes = max(1, (int((expires_at - now).total_seconds()) + 59) // 60)
+        link = f"{app.config['PUBLIC_APP_ORIGIN']}/redefinir-senha#token={raw}"
+        retry = False
+        try:
+            send_reset_email(key, app.config['PASSWORD_RESET_FROM_EMAIL'], recipient, link, minutes)
+        except (OSError, ValueError) as error:
+            if isinstance(error, HTTPError):
+                retry = error.code in (408, 429) or 500 <= error.code < 600
+            else:
+                retry = isinstance(error, OSError)
+            app.logger.warning('Falha no envio da recuperação de senha (tentativa %d, falha temporária: %s)',
+                               attempts, retry)
+        if not retry or attempts == 3:
+            db.session.execute(delete(PasswordResetDelivery.__table__).where(PasswordResetDelivery.id == delivery_id))
+            db.session.commit()
+
+
+def drain_reset_email(app):
+    with app.app_context():
+        now = now_utc()
+        db.session.execute(delete(PasswordReset.__table__).where(PasswordReset.expires_at <= now))
+        db.session.execute(delete(PasswordResetDelivery.__table__).where(PasswordResetDelivery.expires_at <= now))
+        pending = (PasswordResetDelivery.query.filter(
+            PasswordResetDelivery.next_attempt_at <= now, PasswordResetDelivery.attempts < 3,
+        ).order_by(PasswordResetDelivery.next_attempt_at).limit(5).all())
+        delivery_ids = [delivery.id for delivery in pending]
+        db.session.commit()
+    for delivery_id in delivery_ids:
+        deliver_reset_email(app, delivery_id)
+
+
 def create_app(test_config=None):
     app = Flask(__name__, static_folder='static/assets', static_url_path='/assets')
     database_url = os.getenv('DATABASE_URL', 'sqlite:///learnplay.db')
@@ -418,6 +581,16 @@ def create_app(test_config=None):
         app.config.update(test_config)
     os.makedirs(app.instance_path, exist_ok=True)
     db.init_app(app)
+    with app.app_context():
+        if db.engine.dialect.name == 'sqlite':
+            @event.listens_for(db.engine, 'connect')
+            def register_catalog_fold(connection, _record):
+                connection.create_function('catalog_fold', 1, catalog_fold, deterministic=True)
+
+    @app.errorhandler(OperationalError)
+    def database_unavailable(error):
+        app.logger.error('Banco de dados indisponível (%s)', type(error.orig).__name__)
+        return problem(503, 'Banco de dados indisponível. Tente novamente.')
 
     @app.errorhandler(RequestEntityTooLarge)
     def too_large(_error):
@@ -469,6 +642,8 @@ def create_app(test_config=None):
 
     @app.before_request
     def load_session():
+        if request.endpoint in {'live', 'ready'}:
+            return
         raw = request.cookies.get(app.config['SESSION_COOKIE_NAME'])
         record = db.session.get(ServerSession, token_hash(raw)) if raw else None
         if record and record.revoked_at is None and (record.expires_at.replace(tzinfo=timezone.utc) if record.expires_at.tzinfo is None else record.expires_at) > now_utc():
@@ -548,7 +723,7 @@ def create_app(test_config=None):
         try:
             db.session.execute(db.text('SELECT 1'))
             return jsonify(status='ready', database='ok')
-        except Exception:
+        except OperationalError:
             return problem(503, 'Banco de dados indisponível')
 
     @app.get('/api/v1/auth/csrf')
@@ -573,12 +748,14 @@ def create_app(test_config=None):
         if not all(isinstance(data.get(field), str) for field in ('name', 'email', 'password')):
             return problem(422, 'Campos de cadastro inválidos')
         name, email, password = data['name'].strip(), data['email'].strip().lower(), data['password']
-        if len(name) < 2 or len(name) > 100 or not 3 <= len(email) <= 254 or email.count('@') != 1 or not all(email.split('@')) or any(c.isspace() for c in email) or len(password) < 10 or len(password) > 128:
-            return problem(422, 'Informe nome, e-mail válido e senha entre 10 e 128 caracteres')
-        if '\x00' in name or '\x00' in email:
-            return problem(422, 'Nome ou e-mail inválido')
-        if any(unicodedata.category(char) == 'Cs' for char in name + email + password):
-            return problem(422, 'Informe um nome, um e-mail e uma senha válidos.')
+        if (not 2 <= len(name) <= 100 or not 3 <= len(email) <= 254 or email.count('@') != 1
+                or not all(email.split('@')) or any(c.isspace() for c in email)
+                or '\x00' in name or '\x00' in email):
+            return problem(422, 'Informe um nome e um e-mail válido.')
+        if not has_new_password_length(password):
+            return problem(422, NEW_PASSWORD_MESSAGE)
+        if any(unicodedata.category(char) == 'Cs' for char in name + email):
+            return problem(422, 'Informe um nome, e-mail e senha válidos.')
         if has_offensive_name(name):
             return problem(422, 'Escolha um nome sem termos ofensivos.')
         if has_offensive_email(email):
@@ -603,7 +780,7 @@ def create_app(test_config=None):
     def login():
         data = request.get_json(silent=True) or {}
         email, password = data.get('email'), data.get('password')
-        if not isinstance(email, str) or not isinstance(password, str) or not 1 <= len(email) <= 254 or not 1 <= len(password) <= 128:
+        if not isinstance(email, str) or not isinstance(password, str) or not 1 <= len(email) <= 254 or not 1 <= len(password) <= MAX_PASSWORD_LENGTH:
             return problem(401, 'E-mail ou senha inválidos')
         email = email.strip().lower()
         if production_mode(app) and demo_password(email) == password:
@@ -650,24 +827,14 @@ def create_app(test_config=None):
                 user = User.query.filter_by(email=email, status='active').first()
                 if not user or demo_password(user.email):
                     return
-                raw = secrets.token_urlsafe(32)
-                digest = token_hash(raw)
                 now = now_utc()
-                db.session.execute(delete(PasswordReset.__table__).where(PasswordReset.expires_at <= now))
-                db.session.add(PasswordReset(
-                    token_digest=digest, user_id=user.id,
-                    expires_at=now + timedelta(minutes=RESET_TTL_MINUTES),
-                ))
+                delivery = PasswordResetDelivery(user_id=user.id, next_attempt_at=now,
+                                                 expires_at=now + timedelta(minutes=RESET_TTL_MINUTES))
+                db.session.add(delivery)
+                db.session.flush()
+                delivery_id = delivery.id
                 db.session.commit()
-                # Fragments are kept out of HTTP requests, access logs and Referer.
-                link = f"{app.config['PUBLIC_APP_ORIGIN']}/redefinir-senha#token={raw}"
-                try:
-                    send_reset_email(app.config['BREVO_API_KEY'], app.config['PASSWORD_RESET_FROM_EMAIL'],
-                                     email, link, RESET_TTL_MINUTES)
-                except (OSError, ValueError):
-                    db.session.execute(delete(PasswordReset.__table__).where(PasswordReset.token_digest == digest))
-                    db.session.commit()
-                    app.logger.warning('LearnPlay password reset email was not accepted by the provider')
+            deliver_reset_email(app, delivery_id)
 
         return response
 
@@ -675,9 +842,8 @@ def create_app(test_config=None):
     def confirm_password_reset():
         body = request.get_json(silent=True) or {}
         raw, password = body.get('token'), body.get('password')
-        if (not isinstance(password, str) or not 10 <= len(password) <= 128
-                or any(unicodedata.category(char) == 'Cs' for char in password)):
-            return problem(422, 'Informe uma senha válida entre 10 e 128 caracteres.')
+        if not has_new_password_length(password):
+            return problem(422, NEW_PASSWORD_MESSAGE)
         if has_offensive_password(password):
             return problem(422, 'Escolha uma senha sem termos ofensivos.')
         invalid = 'O link é inválido, expirou ou já foi usado. Solicite outro link.'
@@ -700,6 +866,7 @@ def create_app(test_config=None):
             return problem(400, invalid)
         user.password_hash = generate_password_hash(password, method='scrypt')
         db.session.execute(delete(PasswordReset.__table__).where(PasswordReset.user_id == user_id))
+        db.session.execute(delete(PasswordResetDelivery.__table__).where(PasswordResetDelivery.user_id == user_id))
         ServerSession.query.filter_by(user_id=user_id, revoked_at=None).update(
             {'revoked_at': now_utc()}, synchronize_session=False,
         )
@@ -722,11 +889,43 @@ def create_app(test_config=None):
 
     @app.get('/api/v1/courses')
     def list_courses():
-        query = Course.query.filter_by(status='published').options(selectinload(Course.instructor))
-        search = request.args.get('search', '').strip()
+        published = Course.query.filter_by(status='published')
+        query = published.options(selectinload(Course.instructor))
+        filters = {name: request.args.get(name, '').strip() for name in ('category', 'level', 'search')}
+        if any('\x00' in value for value in filters.values()):
+            return problem(422, 'Filtro do catálogo inválido')
+        if filters['category']:
+            query = query.filter(Course.category == filters['category'])
+        if filters['level']:
+            query = query.filter(Course.level == filters['level'])
+        search = catalog_fold(filters['search'][:100])
         if search:
-            query = query.filter(Course.title.ilike(f'%{search[:100]}%'))
-        items = query.order_by(Course.title).limit(min(max(request.args.get('limit', 20, type=int), 1), 100)).all()
+            def contains(column):
+                folded = (func.catalog_fold(column) if db.engine.dialect.name == 'sqlite'
+                          else func.lower(func.translate(column, CATALOG_ACCENTS, CATALOG_PLAIN)))
+                return folded.contains(search, autoescape=True)
+
+            lesson_match = db.session.query(Lesson.id).join(Section).filter(
+                Section.course_id == Course.id, Lesson.status == 'published', contains(Lesson.title),
+            ).exists()
+            matches = [contains(Course.title), contains(Course.description), contains(Course.category),
+                       Course.instructor.has(contains(User.name)), lesson_match]
+            matches.extend(Course.category == category for category, goal in CATALOG_GOALS.items()
+                           if search in catalog_fold(goal))
+            for (category, title), instructor in DEMO_COURSE_INSTRUCTORS.items():
+                if search in catalog_fold(instructor):
+                    matches.append(and_(Course.category == category, Course.title == title,
+                                        Course.instructor.has(User.email == DEMO_INSTRUCTOR_EMAIL)))
+            query = query.filter(or_(*matches))
+
+        cursor = request.args.get('cursor')
+        if cursor:
+            title, course_id = decode_course_cursor(cursor)
+            query = query.filter(or_(Course.title > title, and_(Course.title == title, Course.id > course_id)))
+        limit = min(max(request.args.get('limit', 20, type=int), 1), 100)
+        items = query.order_by(Course.title, Course.id).limit(limit + 1).all()
+        has_more = len(items) > limit
+        items = items[:limit]
         lessons = {course.id: [] for course in items}
         if items:
             rows = db.session.query(Section.course_id, Lesson).select_from(Lesson).join(Section).filter(
@@ -734,7 +933,13 @@ def create_app(test_config=None):
             ).order_by(Section.position, Lesson.position, Lesson.id)
             for course_id, lesson in rows:
                 lessons[course_id].append(lesson)
-        return jsonify(items=[c.public(include_titles=True, lessons=lessons[c.id]) for c in items], next_cursor=None)
+        facets = published.with_entities(Course.category, Course.level).distinct().all()
+        return jsonify(
+            items=[c.public(include_titles=True, lessons=lessons[c.id]) for c in items],
+            next_cursor=encode_course_cursor(items[-1]) if has_more else None,
+            categories=sorted({category for category, _ in facets}),
+            levels=sorted({level for _, level in facets}),
+        )
 
     @app.get('/api/v1/courses/<course_id>')
     def course_detail(course_id):
@@ -750,6 +955,7 @@ def create_app(test_config=None):
                 data['project_url'] = achievement.url if achievement else None
                 shared = db.session.get(SharedCertificate, enrollment.id)
                 data['certificate_verification_url'] = shared.verification_url() if shared else None
+                data['certificate_available'] = bool(shared or db.session.get(IssuedCertificate, enrollment.id))
             data['completed_lesson_ids'] = [x.lesson_id for x in LessonCompletion.query.join(Lesson).join(Section).filter(LessonCompletion.student_id == g.user.id, Section.course_id == course.id).all()]
         return jsonify(data)
 
@@ -915,12 +1121,18 @@ def create_app(test_config=None):
             for course_id, lesson_id, title, saved in rows:
                 if course_id not in targets:
                     targets[course_id] = {'id': lesson_id, 'title': title, 'saved': saved is not None}
+        active_enrollment_ids = [item.id for item in items if item.status == 'active']
         paid_ids = {row.enrollment_id for row in db.session.query(DemoPayment.enrollment_id).filter(
-            DemoPayment.enrollment_id.in_([item.id for item in items if item.status == 'active']),
-            DemoPayment.approved_at.is_not(None),
+            DemoPayment.enrollment_id.in_(active_enrollment_ids), DemoPayment.approved_at.is_not(None),
         )}
+        issued = db.session.query(IssuedCertificate.enrollment_id).filter(
+            IssuedCertificate.enrollment_id.in_(active_enrollment_ids))
+        shared = db.session.query(SharedCertificate.enrollment_id).filter(
+            SharedCertificate.enrollment_id.in_(active_enrollment_ids))
+        certificate_ids = {row.enrollment_id for row in issued.union(shared)}
         return jsonify(items=[{
             **item.public(), 'resume_lesson': targets.get(item.course_id),
+            'certificate_available': item.id in certificate_ids,
             'receipt_url': url_for('download_payment_receipt', enrollment_id=item.id) if item.id in paid_ids else None,
         } for item in items])
 
@@ -1043,6 +1255,7 @@ def create_app(test_config=None):
             db.session.flush()
             pct = progress_for(g.user.id, section.course_id)
             if pct == 100:
+                certificate_record(enrollment, db.session.get(SharedCertificate, enrollment.id), completed=True)
                 record_notification(f'course-complete:{g.user.id}:{section.course_id}', g.user.id,
                                     'course_completed', section.course_id)
             db.session.commit()
@@ -1053,6 +1266,21 @@ def create_app(test_config=None):
     def my_progress(course_id):
         return jsonify(course_id=course_id, progress_percent=progress_for(g.user.id, course_id))
 
+    def certificate_record(enrollment, shared=None, *, completed=False):
+        existing = db.session.get(IssuedCertificate, enrollment.id)
+        if existing:
+            return existing
+        if shared:
+            certificate = IssuedCertificate(enrollment_id=enrollment.id, holder_name=shared.holder_name,
+                                            course_title=shared.course_title, issued_at=shared.issued_at)
+        elif completed or course_lessons_completed(enrollment.student_id, enrollment.course_id):
+            certificate = IssuedCertificate(enrollment_id=enrollment.id, holder_name=g.user.name,
+                                            course_title=enrollment.course.title, issued_at=now_utc())
+        else:
+            return None
+        db.session.add(certificate)
+        return certificate
+
     @app.route('/api/v1/me/certificates/<course_id>/share', methods=['PUT', 'DELETE'])
     @require_user('student')
     def share_certificate(course_id):
@@ -1062,14 +1290,17 @@ def create_app(test_config=None):
         certificate = db.session.get(SharedCertificate, enrollment.id)
         if request.method == 'DELETE':
             if certificate:
+                certificate_record(enrollment, certificate)
                 db.session.delete(certificate)
                 db.session.commit()
             return '', 204
+        issued = certificate_record(enrollment, certificate)
+        if issued is None:
+            return problem(409, 'Conclua todas as aulas antes de compartilhar o certificado')
         if certificate is None:
-            if not course_lessons_completed(g.user.id, course_id):
-                return problem(409, 'Conclua todas as aulas antes de compartilhar o certificado')
             certificate = SharedCertificate(enrollment_id=enrollment.id, token=secrets.token_urlsafe(24),
-                                            holder_name=g.user.name, course_title=enrollment.course.title)
+                                            holder_name=issued.holder_name, course_title=issued.course_title,
+                                            issued_at=issued.issued_at)
             db.session.add(certificate)
         # Capture the URL before commit so a concurrent revoke cannot expire the ORM instance first.
         verification_url = certificate.verification_url()
@@ -1091,16 +1322,17 @@ def create_app(test_config=None):
     @app.get('/api/v1/me/certificates/<course_id>')
     @require_user('student')
     def course_certificate(course_id):
-        course = db.session.get(Course, course_id)
-        enrollment = Enrollment.query.filter_by(student_id=g.user.id, course_id=course_id, status='active').first()
-        if not course or not enrollment:
+        enrollment = active_enrollment(course_id, lock=True)
+        if not enrollment:
             return problem(404, 'Curso ou matrícula ativa não encontrada')
-        if not course_lessons_completed(g.user.id, course_id):
+        issued = certificate_record(enrollment, db.session.get(SharedCertificate, enrollment.id))
+        if issued is None:
             return problem(409, 'Conclua todas as aulas antes de emitir o certificado')
-        certificate_id = uuid.uuid5(uuid.NAMESPACE_URL, f'learnplay:certificate:{g.user.id}:{course.id}').hex[:16].upper()
-        student_name = html_escape(g.user.name)
-        course_title = html_escape(course.title)
-        issued_on = now_utc().strftime('%d/%m/%Y')
+        certificate_id = uuid.uuid5(uuid.NAMESPACE_URL, f'learnplay:certificate:{g.user.id}:{course_id}').hex[:16].upper()
+        student_name = html_escape(issued.holder_name)
+        course_title = html_escape(issued.course_title)
+        issued_on = issued.issued_at.strftime('%d/%m/%Y')
+        db.session.commit()
         nonce = secrets.token_urlsafe(24)
         g.certificate_script_nonce = nonce
         page = f'''<!doctype html>
@@ -1130,28 +1362,59 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
         response.headers['Content-Disposition'] = f'inline; filename="certificado-learnplay-{certificate_id}.html"'
         return response
 
+    def assessment_course(course_id, *, read=False):
+        if db.engine.dialect.name == 'sqlite' and not read:
+            db.session.execute(update(Course).where(Course.id == course_id).values(status=Course.status))
+        return db.session.get(Course, course_id, with_for_update={'read': read}, populate_existing=True)
+
     @app.post('/api/v1/courses/<course_id>/assessments/<assessment_id>/attempts')
     @require_user('student')
     def submit_assessment(course_id, assessment_id):
-        # Serialize attempts per enrollment in PostgreSQL before reading the count.
+        # Serialize attempts on the enrollment, and prevent concurrent edits while grading.
         enrollment = active_enrollment(course_id, lock=True)
-        assessment = db.session.get(Assessment, assessment_id)
-        if not enrollment or not assessment or assessment.course_id != course_id:
+        course = assessment_course(course_id, read=True) if enrollment else None
+        original = Assessment.query.filter_by(course_id=course.id).first() if course else None
+        if not original:
             return problem(403, 'Avaliação indisponível sem matrícula ativa')
-        questions = AssessmentQuestion.query.filter_by(assessment_id=assessment_id).all()
-        previous = AssessmentAttempt.query.filter_by(student_id=g.user.id, assessment_id=assessment_id).order_by(AssessmentAttempt.attempt_number).all()
+        revision = latest_assessment_revision(original.id)
+        assessment = revision or original
+        if assessment.id != assessment_id:
+            belongs_to_course = assessment_id == original.id or AssessmentRevision.query.filter_by(
+                id=assessment_id, assessment_id=original.id).first() is not None
+            if belongs_to_course:
+                return problem(409, 'A avaliação foi atualizada. Reabra a sala de aula para responder à versão atual.')
+            return problem(403, 'Avaliação indisponível sem matrícula ativa')
+
+        if revision:
+            questions = {q['id']: (q['options'], q['correct_option']) for q in revision.questions}
+            attempts = AssessmentRevisionAttempt.query.filter_by(student_id=g.user.id, revision_id=revision.id)
+            new_attempt = AssessmentRevisionAttempt(revision_id=revision.id, student_id=g.user.id)
+        else:
+            original_questions = AssessmentQuestion.query.filter_by(assessment_id=original.id).all()
+            questions = {q.id: (q.options, q.correct_option) for q in original_questions}
+            attempts = AssessmentAttempt.query.filter_by(student_id=g.user.id, assessment_id=original.id)
+            new_attempt = AssessmentAttempt(assessment_id=original.id, student_id=g.user.id)
+
+        previous = attempts.all()
         if len(previous) >= assessment.max_attempts:
             return problem(409, 'Limite de tentativas atingido')
         answers = (request.get_json(silent=True) or {}).get('answers', {})
-        if not isinstance(answers, dict) or set(answers) != {q.id for q in questions} or any(type(answers[q.id]) is not int or not 0 <= answers[q.id] < len(q.options) for q in questions):
+        if not isinstance(answers, dict) or answers.keys() != questions.keys() or any(
+            type(answers[qid]) is not int or not 0 <= answers[qid] < len(options)
+            for qid, (options, _) in questions.items()
+        ):
             return problem(422, 'Responda todas as questões')
-        incorrect_ids = [q.id for q in questions if answers[q.id] != q.correct_option]
+        incorrect_ids = [qid for qid, (_, correct) in questions.items() if answers[qid] != correct]
         score = round(100 * (len(questions) - len(incorrect_ids)) / len(questions)) if questions else 0
-        attempt = AssessmentAttempt(assessment_id=assessment_id, student_id=g.user.id, attempt_number=len(previous) + 1, score=score)
-        db.session.add(attempt)
+        attempt_number = len(previous) + 1
+        new_attempt.attempt_number, new_attempt.score = attempt_number, score
+        best_score = max([attempt.score for attempt in previous] + [score])
+        passed = score >= assessment.passing_score
+        remaining = assessment.max_attempts - attempt_number
+        db.session.add(new_attempt)
         db.session.commit()
-        return jsonify(attempt_number=attempt.attempt_number, score=score, passed=score >= assessment.passing_score,
-                       best_score=max([x.score for x in previous] + [score]), attempts_remaining=assessment.max_attempts - attempt.attempt_number,
+        return jsonify(attempt_number=attempt_number, score=score, passed=passed,
+                       best_score=best_score, attempts_remaining=remaining,
                        incorrect_question_ids=incorrect_ids)
 
     @app.get('/api/v1/instructor/courses')
@@ -1256,49 +1519,76 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
     @app.put('/api/v1/instructor/courses/<course_id>/assessment')
     @require_user('instructor', 'admin')
     def save_assessment(course_id):
-        course = db.session.get(Course, course_id)
+        course = assessment_course(course_id)
         if not course or (g.user.role != 'admin' and course.instructor_id != g.user.id):
             return problem(404, 'Curso não encontrado')
         data = request.get_json(silent=True) or {}
         questions = data.get('questions', [])
         if not isinstance(questions, list) or not 1 <= len(questions) <= 30:
             return problem(422, 'Informe de 1 a 30 questões')
-        assessment = Assessment.query.filter_by(course_id=course.id).first()
-        if not assessment:
-            assessment = Assessment(course_id=course.id)
-            db.session.add(assessment)
-        assessment.title = validated_text(data.get('title', assessment.title or 'Avaliação'), 'Título', 1, 140)
-        assessment.passing_score = validated_integer(data.get('passing_score', 70), 'Nota mínima', 0, 100)
-        assessment.max_attempts = validated_integer(data.get('max_attempts', 3), 'Tentativas', 1, 10)
+        original = Assessment.query.filter_by(course_id=course.id).first()
+        revision = latest_assessment_revision(original.id) if original else None
+        current = revision or original
+        title = validated_text(data.get('title', current.title if current else 'Avaliação'), 'Título', 1, 140)
+        passing_score = validated_integer(data.get('passing_score', 70), 'Nota mínima', 0, 100)
+        max_attempts = validated_integer(data.get('max_attempts', 3), 'Tentativas', 1, 10)
         parsed = []
         for item in questions:
             options = item.get('options') if isinstance(item, dict) else None
             if not isinstance(options, list) or not 2 <= len(options) <= 10:
                 return problem(422, 'Informe de 2 a 10 alternativas por questão')
-            parsed.append((
-                validated_text(item.get('prompt'), 'Enunciado', 1, 400),
-                [validated_text(option, 'Alternativa', 1, 400) for option in options],
-                validated_integer(item.get('correct_option'), 'Alternativa correta', 0, len(options) - 1),
-            ))
-        db.session.flush()
-        AssessmentQuestion.query.filter_by(assessment_id=assessment.id).delete()
-        for pos, (prompt, options, answer) in enumerate(parsed, 1):
-            db.session.add(AssessmentQuestion(assessment_id=assessment.id, prompt=prompt,
-                                             options=options, correct_option=answer, position=pos))
+            parsed.append({
+                'prompt': validated_text(item.get('prompt'), 'Enunciado', 1, 400),
+                'options': [validated_text(option, 'Alternativa', 1, 400) for option in options],
+                'correct_option': validated_integer(item.get('correct_option'), 'Alternativa correta', 0, len(options) - 1),
+            })
+
+        if original:
+            if revision:
+                previous_questions = [{key: row[key] for key in ('prompt', 'options', 'correct_option')}
+                                      for row in revision.questions]
+            else:
+                rows = AssessmentQuestion.query.filter_by(assessment_id=original.id).order_by(
+                    AssessmentQuestion.position, AssessmentQuestion.id).all()
+                previous_questions = [{'prompt': row.prompt, 'options': row.options, 'correct_option': row.correct_option}
+                                      for row in rows]
+            if (title, passing_score, max_attempts, parsed) == (
+                current.title, current.passing_score, current.max_attempts, previous_questions,
+            ):
+                return jsonify(assessment=current.public())
+            assessment = AssessmentRevision(
+                assessment_id=original.id, version=(revision.version + 1 if revision else 2),
+                title=title, passing_score=passing_score, max_attempts=max_attempts,
+                questions=[{'id': str(uuid.uuid4()), **question} for question in parsed],
+            )
+            db.session.add(assessment)
+        else:
+            assessment = Assessment(course_id=course.id, title=title,
+                                    passing_score=passing_score, max_attempts=max_attempts)
+            db.session.add(assessment)
+            db.session.flush()
+            db.session.add_all(AssessmentQuestion(assessment_id=assessment.id, position=pos, **question)
+                               for pos, question in enumerate(parsed, 1))
         db.session.commit()
         return jsonify(assessment=assessment.public())
-    @app.patch('/api/v1/admin/users/<user_id>')
-    @require_user('admin')
-    def admin_update_user(user_id):
-        # Serialize role and status transitions before assessing the active administrator count.
+
+    def lock_admin_user_change(user_id):
         if db.engine.dialect.name == 'postgresql':
             db.session.execute(db.text('SELECT pg_advisory_xact_lock(274991, 2)'))
         else:
             db.session.execute(update(User).where(User.id == user_id).values(status=User.status))
         actor = db.session.get(User, g.user.id, populate_existing=True)
         if not actor or actor.role != 'admin' or actor.status != 'active':
+            return None, None
+        target = db.session.get(User, user_id, populate_existing=True, with_for_update={'key_share': True})
+        return actor, target
+
+    @app.patch('/api/v1/admin/users/<user_id>')
+    @require_user('admin')
+    def admin_update_user(user_id):
+        actor, user = lock_admin_user_change(user_id)
+        if not actor:
             return problem(403, 'Perfil sem permissão para esta operação')
-        user = db.session.get(User, user_id, populate_existing=True)
         if not user:
             return problem(404, 'Usuário não encontrado')
         data = request.get_json(silent=True) or {}
@@ -1324,7 +1614,9 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
     @app.delete('/api/v1/admin/users/<user_id>')
     @require_user('admin')
     def admin_delete_student(user_id):
-        user = db.session.get(User, user_id)
+        actor, user = lock_admin_user_change(user_id)
+        if not actor:
+            return problem(403, 'Perfil sem permissão para esta operação')
         if not user:
             return problem(404, 'Usuário não encontrado')
         if user.role != 'student':
@@ -1334,15 +1626,18 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
 
         enrollment_ids = db.session.query(Enrollment.id).filter_by(student_id=user.id).subquery()
         SharedCertificate.query.filter(SharedCertificate.enrollment_id.in_(enrollment_ids.select())).delete(synchronize_session=False)
+        IssuedCertificate.query.filter(IssuedCertificate.enrollment_id.in_(enrollment_ids.select())).delete(synchronize_session=False)
         DemoPayment.query.filter(DemoPayment.enrollment_id.in_(enrollment_ids.select())).delete(synchronize_session=False)
         PaymentEvent.query.filter(PaymentEvent.enrollment_id.in_(enrollment_ids.select())).delete(synchronize_session=False)
         AssessmentAttempt.query.filter_by(student_id=user.id).delete(synchronize_session=False)
+        AssessmentRevisionAttempt.query.filter_by(student_id=user.id).delete(synchronize_session=False)
         ProjectAchievement.query.filter_by(student_id=user.id).delete(synchronize_session=False)
         CourseResume.query.filter_by(student_id=user.id).delete(synchronize_session=False)
         LessonCompletion.query.filter_by(student_id=user.id).delete(synchronize_session=False)
         Favorite.query.filter_by(student_id=user.id).delete(synchronize_session=False)
         NotificationOutbox.query.filter_by(recipient_id=user.id).delete(synchronize_session=False)
         PasswordReset.query.filter_by(user_id=user.id).delete(synchronize_session=False)
+        PasswordResetDelivery.query.filter_by(user_id=user.id).delete(synchronize_session=False)
         ServerSession.query.filter_by(user_id=user.id).delete(synchronize_session=False)
         Enrollment.query.filter_by(student_id=user.id).delete(synchronize_session=False)
         db.session.delete(user)

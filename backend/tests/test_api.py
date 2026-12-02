@@ -110,7 +110,7 @@ def test_dashboard_resume_uses_the_students_published_lesson(client):
 
     other = client.application.test_client()
     registration = other.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(other)},
-                              json={'name': 'Outro aluno', 'email': 'outro@example.test', 'password': 'TesteAluno123!'})
+                              json={'name': 'Outro aluno', 'email': 'outro@example.test', 'password': 'TesteAluno-curso123!'})
     other.post(f'/api/v1/courses/{course_id}/enrollments', headers={'X-CSRF-Token': registration.json['csrf_token']})
     assert other.get('/api/v1/me/enrollments').json['items'][0]['resume_lesson']['id'] == lessons[0]['id']
 
@@ -273,7 +273,7 @@ def test_demo_payment_and_receipt_belong_to_enrolled_student(client):
 
     other = client.application.test_client()
     registered = other.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(other)},
-                            json={'name': 'Outro aluno', 'email': 'outro@example.test', 'password': 'Teste12345!'})
+                            json={'name': 'Outro aluno', 'email': 'outro@example.test', 'password': 'TestePagamento123!'})
     other_headers = {'X-CSRF-Token': registered.json['csrf_token']}
     assert other.get(f'{path}/payment').status_code == 404
     assert other.get(payment['qr_url']).status_code == 404
@@ -351,10 +351,21 @@ def test_course_completion_notification_is_unique_after_adding_a_lesson(client):
         for lesson in section['lessons']:
             response = client.put(f"/api/v1/lessons/{lesson['id']}/completion", headers=student_headers)
             assert response.status_code == 200
+    certificate_url = f'/api/v1/me/certificates/{course_id}'
+    issued = client.get(certificate_url)
+    assert issued.status_code == 200
+    original_html = issued.get_data(as_text=True)
+    date_and_identifier = original_html.split('<p class="date">', 1)[1].split('</main>', 1)[0]
+    shared = client.put(f'{certificate_url}/share', headers=student_headers).json['verification_url']
     extra = teacher.post(f'/api/v1/instructor/courses/{course_id}/lessons',
                          json={'title': 'Revisão complementar', 'status': 'published'}, headers=teacher_headers)
     assert extra.status_code == 201
-    assert client.get(f'/api/v1/me/certificates/{course_id}').status_code == 409
+    assert date_and_identifier in client.get(certificate_url).get_data(as_text=True)
+    assert client.get(f'/api/v1/courses/{course_id}').json['certificate_available']
+    assert client.application.test_client().get(shared).status_code == 200
+    assert client.delete(f'{certificate_url}/share', headers=student_headers).status_code == 204
+    assert client.application.test_client().get(shared).status_code == 404
+    assert date_and_identifier in client.get(certificate_url).get_data(as_text=True)
     assert client.put(f"/api/v1/lessons/{extra.json['lesson']['id']}/completion",
                       headers=student_headers).json['progress_percent'] == 100
     certificate = client.get(f'/api/v1/me/certificates/{course_id}')
@@ -362,3 +373,86 @@ def test_course_completion_notification_is_unique_after_adding_a_lesson(client):
     assert "script-src 'self' 'nonce-" in certificate.headers['Content-Security-Policy']
     with client.application.app_context():
         assert NotificationOutbox.query.filter_by(event_key=f'course-complete:{student_id}:{course_id}').count() == 1
+
+
+def test_catalog_paginates_and_searches_beyond_first_page(client):
+    with client.application.app_context():
+        owner = User.query.filter_by(role='instructor').one()
+        titles = [f'AAAA Curso fictício {index:02}' for index in range(18)] + [
+            'AAAA Primeiro título duplicado', 'AAAA Primeiro título duplicado',
+        ]
+        db.session.add_all(Course(title=title, description='Curso de teste.', category='Geral',
+                                  instructor_id=owner.id, status='published') for title in titles)
+        db.session.commit()
+
+    first = client.get('/api/v1/courses').json
+    assert len(first['items']) == 20
+    second = client.get('/api/v1/courses', query_string={'cursor': first['next_cursor']}).json
+    assert len(second['items']) == 4
+    assert not {row['id'] for row in first['items']} & {row['id'] for row in second['items']}
+    assert second['next_cursor'] is None
+
+    lesson = client.get('/api/v1/courses', query_string={
+        'search': 'lista de tarefas', 'category': 'Programação', 'level': 'Iniciante',
+    }).json
+    assert len(lesson['items']) == 1
+    assert 'Python' in lesson['items'][0]['title']
+    assert 'Geral' in lesson['categories']
+    duplicate = client.get('/api/v1/courses', query_string={'limit': 1, 'search':'titulo duplicado'}).json
+    second_duplicate = client.get('/api/v1/courses', query_string={
+        'limit': 1, 'search':'titulo duplicado', 'cursor':duplicate['next_cursor'],
+    }).json
+    assert duplicate['items'][0]['id'] != second_duplicate['items'][0]['id']
+    assert second_duplicate['next_cursor'] is None
+    assert client.get('/api/v1/courses?cursor=inválido').status_code == 422
+
+
+def test_assessment_edit_preserves_history_and_starts_new_attempt_limit(client):
+    from learnplay.app import AssessmentAttempt, AssessmentRevisionAttempt
+
+    student_headers = {'X-CSRF-Token': login(client, 'aluna@learnplay.local', 'Aluno12345!')}
+    teacher = client.application.test_client()
+    teacher_headers = {'X-CSRF-Token': login(teacher, 'professor@learnplay.local', 'Professor123!')}
+    free = next(course for course in client.get('/api/v1/courses').json['items'] if not course['price'])
+    course_url = f"/api/v1/courses/{free['id']}"
+    assert client.post(f'{course_url}/enrollments', headers=student_headers).status_code == 201
+    original = client.get(course_url).json['assessment']
+    path = f"{course_url}/assessments/{original['id']}/attempts"
+    answers = {row['id']: 0 for row in original['questions']}
+    for _ in range(original['max_attempts']):
+        assert client.post(path, json={'answers': answers}, headers=student_headers).status_code == 200
+
+    revision_url = f"/api/v1/instructor/courses/{free['id']}/assessment"
+    revised_quiz = {'title': 'Revisão dos fundamentos', 'max_attempts': 1, 'questions': [
+        {'prompt': 'Qual etapa vem primeiro?', 'options': ['Requisitos', 'Publicação'], 'correct_option': 1},
+    ]}
+    revised = teacher.put(revision_url, json=revised_quiz, headers=teacher_headers).json['assessment']
+    assert revised['id'] != original['id']
+    assert 'correct_option' not in revised['questions'][0]
+    stale = client.post(path, json={'answers': answers}, headers=student_headers)
+    assert stale.status_code == 409 and 'atualizada' in stale.json['detail']
+    assert client.get(course_url).json['assessment'] == revised
+
+    revision_path = f"{course_url}/assessments/{revised['id']}/attempts"
+    response = client.post(revision_path, json={'answers': {revised['questions'][0]['id']: 1}},
+                           headers=student_headers)
+    assert response.status_code == 200
+    assert (response.json['score'], response.json['attempts_remaining']) == (100, 0)
+    assert teacher.put(revision_url, json=revised_quiz, headers=teacher_headers).json['assessment'] == revised
+    with client.application.app_context():
+        assert AssessmentAttempt.query.filter_by(assessment_id=original['id']).count() == original['max_attempts']
+        assert AssessmentRevisionAttempt.query.filter_by(revision_id=revised['id']).count() == 1
+
+
+def test_health_checks_are_independent_of_session_cookie(client, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    login(client, 'aluna@learnplay.local', 'Aluno12345!')
+    def unavailable(*_args, **_kwargs):
+        raise OperationalError('SELECT 1', {}, OSError('connection lost'))
+
+    with client.application.app_context():
+        monkeypatch.setattr(type(db.session()), 'execute', unavailable)
+        assert client.get('/api/v1/health/live').status_code == 200
+        assert client.get('/api/v1/health/ready').status_code == 503
+        assert client.get('/api/v1/me').status_code == 503

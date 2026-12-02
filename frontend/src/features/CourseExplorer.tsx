@@ -9,19 +9,18 @@ type Props = {
   setCategory: (value: string) => void; setLevel: (value: string) => void; setSearch: (value: string) => void;
   open: (id: string) => void; learn: (course: C) => void; toggle: (course: C) => void;
   pending: boolean; failed: boolean; retry: () => void;
+  categories?: string[]; levels?: string[];
+  more?: () => void; loadingMore: boolean; moreFailed: boolean;
 };
 
 export function CourseExplorer(props: Props) {
   const { courses, category, level, search } = props;
-  const categories = [...new Set(courses.map(course => course.category))];
-  const levels = [...new Set(courses.map(course => course.level))];
+  const [categories, levels] = [props.categories ?? [], props.levels ?? []];
   const query = normalizeSearch(search);
-  const results = courses.flatMap(course => {
-    if ((category && category !== course.category) || (level && level !== course.level)) return [];
-    const matches = query ? (course.lesson_titles ?? []).filter(title => normalizeSearch(title).includes(query)) : [];
-    const text = [course.title, course.description, course.category, course.instructor, categoryGoals[course.category]].join(' ');
-    return !query || normalizeSearch(text).includes(query) || matches.length ? [{ course, matches }] : [];
-  });
+  const results = courses.map(course => ({
+    course,
+    matches: query ? (course.lesson_titles ?? []).filter(title => normalizeSearch(title).includes(query)) : [],
+  }));
   function reset() {
     props.setCategory(''); props.setLevel(''); props.setSearch('');
   }
@@ -29,7 +28,7 @@ export function CourseExplorer(props: Props) {
     <div className="sectiontop"><h2 id="catalog-heading" tabIndex={-1}>Encontre seu <em>próximo curso</em></h2></div>
     <div className="explorer-tools">
       <label>O que você quer aprender?
-        <span className="explorer-search"><Search size={17}/><input id="search" type="search" value={search}
+        <span className="explorer-search"><Search size={17}/><input id="search" type="search" maxLength={100} value={search}
           onChange={event => props.setSearch(event.target.value)} placeholder="Busque um curso, assunto ou aula" /></span>
       </label>
       <label>Objetivo<select aria-label="Objetivo" value={category} onChange={event => props.setCategory(event.target.value)}>
@@ -44,7 +43,7 @@ export function CourseExplorer(props: Props) {
     {props.pending ? <p role="status">Carregando cursos…</p> : props.failed ? <div role="alert">
       <p>Não foi possível carregar o catálogo.</p><button className="back" onClick={props.retry}>Tentar novamente</button>
     </div> : <>
-      <div className="result-count"><span role="status">{results.length} {results.length === 1 ? 'curso encontrado' : 'cursos encontrados'}</span>
+      <div className="result-count"><span role="status">{results.length} {results.length === 1 ? 'curso exibido' : 'cursos exibidos'}</span>
         {(search || category || level) && <button onClick={reset}>Limpar filtros</button>}</div>
       <div className="grid">{results.map(({ course, matches }) => {
         const saved = props.favorites.some(item => item.id === course.id);
@@ -68,7 +67,12 @@ export function CourseExplorer(props: Props) {
           </div>
         </article>;
       })}</div>
-      {!results.length && <p className="empty">{courses.length ? 'Tente outro termo ou limpe os filtros para ver todos os cursos.' : 'Ainda não há cursos publicados.'}</p>}
+      {!results.length && <p className="empty">{search || category || level ? 'Tente outro termo ou limpe os filtros para ver todos os cursos.' : 'Ainda não há cursos publicados.'}</p>}
+      {props.more && <div className="catalog-more">
+        <button className="back" onClick={props.more} disabled={props.loadingMore}>
+          {props.loadingMore ? 'Carregando…' : props.moreFailed ? 'Tentar carregar mais cursos' : 'Carregar mais cursos'}
+        </button>
+      </div>}
     </>}
   </section>;
 }

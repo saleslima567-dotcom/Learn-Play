@@ -4,8 +4,14 @@ import { Dialog } from 'radix-ui';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
+import { hasNewPasswordLength, maximumPasswordLength, newPasswordHint } from './passwordPolicy';
 
-const authSchema=z.object({name:z.string().optional(),email:z.email('Informe um e-mail válido.').max(254,'O e-mail deve ter até 254 caracteres.'),password:z.string().max(128,'A senha deve ter até 128 caracteres.')});
+const authSchema = z.object({
+  name: z.string().optional(),
+  email: z.email('Informe um e-mail válido.').max(254, 'O e-mail deve ter até 254 caracteres.'),
+  password: z.string().refine(value => [...value].length <= maximumPasswordLength,
+    `A senha deve ter até ${maximumPasswordLength} caracteres.`),
+});
 type AuthFields=z.infer<typeof authSchema>;
 type AuthProps = {
   mode: string;
@@ -55,8 +61,8 @@ export default function Auth({mode, close, submit, setMode, requestReset, recove
     if(mode==='register'&&(!values.name||values.name.trim().length<2)){
       setError('name',{message:'Informe seu nome com pelo menos 2 caracteres.'});return;
     }
-    if(mode==='register'&&values.password.length<10){
-      setError('password',{message:'A senha precisa ter ao menos 10 caracteres.'});return;
+    if(mode==='register'&&!hasNewPasswordLength(values.password)){
+      setError('password',{message:newPasswordHint});return;
     }
     try{await submit(values.email,values.password,mode==='register'?values.name:undefined)}
     catch(x){setError('root',{message:(x as Error).message})}
@@ -87,7 +93,14 @@ export default function Auth({mode, close, submit, setMode, requestReset, recove
       : (!recovering || canRequestReset) && <form noValidate onSubmit={handleSubmit(go)}>
       {mode==='register'&&<label>nome<input required minLength={2} maxLength={100} autoComplete="name" aria-invalid={!!errors.name} {...register('name')}/>{errors.name&&<small className="error" role="alert">{errors.name.message}</small>}</label>}
       <label>e-mail<input required type="email" autoComplete="email" aria-invalid={!!errors.email} {...register('email')}/>{errors.email&&<small className="error" role="alert">{errors.email.message}</small>}</label>
-      {mode!=='forgot'&&<label>senha<input required minLength={10} type="password" autoComplete={mode==='login'?'current-password':'new-password'} aria-invalid={!!errors.password} {...register('password')}/>{errors.password&&<small className="error" role="alert">{errors.password.message}</small>}</label>}
+      {mode !== 'forgot' && <label>senha
+        <input required type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+          aria-describedby={errors.password ? 'auth-password-error' : mode === 'register' ? 'register-password-hint' : undefined}
+          aria-invalid={!!errors.password} {...register('password')}/>
+        {errors.password
+          ? <small id="auth-password-error" className="error" role="alert">{errors.password.message}</small>
+          : mode === 'register' && <small id="register-password-hint">{newPasswordHint}</small>}
+      </label>}
       {mode === 'login' && <button type="button" className="auth-reset-link auth-reset-link--login"
         onClick={() => setMode('forgot')}>Esqueci minha senha</button>}
       {errors.root&&<small className="error" role="alert">{errors.root.message}</small>}
@@ -100,7 +113,6 @@ export default function Auth({mode, close, submit, setMode, requestReset, recove
         onClick={() => setMode('login')}>Voltar para entrar</button>
     </div>}
     {mode!=='forgot'&&<small className="switch">{mode==='login'?'ainda não tem conta?':'já tem conta?'} <button type="button" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'crie agora':'entrar'}</button></small>}
-    {['localhost','127.0.0.1'].includes(window.location.hostname)&&<div className="demo"><b>contas para teste local</b><span>aluno: aluna@learnplay.local · Aluno12345!</span><span>professor: professor@learnplay.local · Professor123!</span><span>admin: admin@learnplay.local · Admin123456!</span></div>}
   </Dialog.Content></Dialog.Overlay></Dialog.Portal>
   </Dialog.Root>
 }

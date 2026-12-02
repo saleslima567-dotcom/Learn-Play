@@ -332,3 +332,6 @@ textarea:focus-visible {
     transform: none !important;
   }
 }
+
+.catalog-more { display: flex; justify-content: center; margin-top: 1.25rem; }
+.catalog-more button { min-height: 44px; }

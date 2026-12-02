@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { hasNewPasswordLength, newPasswordHint } from './passwordPolicy';
 
 export default function ResetPassword({ confirm }: {
   confirm: (token: string, password: string) => Promise<void>;
@@ -24,6 +25,10 @@ export default function ResetPassword({ confirm }: {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+    if (!hasNewPasswordLength(password)) {
+      setError(newPasswordHint);
+      return;
+    }
     if (password !== repeat) {
       setError('As senhas precisam ser iguais.');
       return;
@@ -54,14 +59,14 @@ export default function ResetPassword({ confirm }: {
         <p>Abra o link do e-mail ou solicite um novo na tela de login.</p>
         <a href="/?entrar=1">Voltar para entrar</a>
       </> : <form onSubmit={submit}>
-        <p id="reset-password-hint">Use de 10 a 128 caracteres.</p>
+        <p id="reset-password-hint">{newPasswordHint}</p>
         <label>Nova senha
-          <input type="password" autoComplete="new-password" required minLength={10} maxLength={128}
+          <input type="password" autoComplete="new-password" required
             aria-describedby="reset-password-hint" value={password}
             onChange={event => setPassword(event.target.value)} disabled={pending}/>
         </label>
         <label>Confirme a nova senha
-          <input type="password" autoComplete="new-password" required maxLength={128}
+          <input type="password" autoComplete="new-password" required
             value={repeat} onChange={event => setRepeat(event.target.value)} disabled={pending}/>
         </label>
         {error && <p className="reset-error" role="alert">{error}</p>}

@@ -199,3 +199,5 @@
   .payment-option-icon { width: 36px; height: 36px; }
   .payment-layout .primary { white-space: normal; }
 }
+
+#checkout-cpf-hint { margin-top: 6px; }
