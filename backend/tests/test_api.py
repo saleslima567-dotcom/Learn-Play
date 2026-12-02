@@ -213,6 +213,23 @@ def test_certificate_share_is_opt_in_and_can_be_revoked(client):
         for lesson in section['lessons']:
             assert client.put(f"/api/v1/lessons/{lesson['id']}/completion", headers=headers).status_code == 200
     assert client.get(detail).json['certificate_verification_url'] is None
+    certificate_path = f'/api/v1/me/certificates/{course_id}'
+    assert guest.get(certificate_path).status_code == 401
+    assert client.get(certificate_path).status_code == 409
+    assert client.put(share, headers=headers).status_code == 409
+    for name in ('Ana', 'Ana 123', 'Ana <b>Martins</b>'):
+        assert client.put(certificate_path, json={'holder_name': name}, headers=headers).status_code == 422
+    assert client.put(certificate_path, json={'holder_name': '  Ana Maria   Martins  '},
+                      headers=headers).json['holder_name'] == 'Ana Maria Martins'
+    course_data = client.get(detail).json
+    assert course_data['certificate_holder_name'] == 'Ana Maria Martins'
+    assert 'certificate_holder_name' not in guest.get(detail).json
+    document = client.get(certificate_path)
+    assert document.status_code == 200
+    assert 'no-store' in document.headers['Cache-Control']
+    assert 'Ana Maria Martins' in document.get_data(as_text=True)
+    assert 'Carga horária das aulas' in document.get_data(as_text=True)
+    certificate_code = document.headers['Content-Disposition'].split('certificado-learnplay-')[1].split('.')[0]
 
     url = client.put(share, headers=headers).json['verification_url']
     assert client.put(share, headers=headers).json['verification_url'] == url
@@ -223,9 +240,15 @@ def test_certificate_share_is_opt_in_and_can_be_revoked(client):
     assert verification.headers['Cache-Control'] == 'no-store'
     assert 'noindex' in verification.headers['X-Robots-Tag']
     page = verification.get_data(as_text=True)
-    assert 'Ana Martins' in page and 'aluna@learnplay.local' not in page
+    assert 'Ana Maria Martins' in page and 'aluna@learnplay.local' not in page
+    assert certificate_code in page
+    assert client.put(certificate_path, json={'holder_name': 'Ana Maria Lopes'},
+                      headers=headers).status_code == 200
+    assert 'Ana Maria Lopes' in guest.get(url).get_data(as_text=True)
+    assert certificate_code in client.get(certificate_path).headers['Content-Disposition']
     assert client.delete(share, headers=headers).status_code == 204
     assert guest.get(url).status_code == 404
+    assert client.get(certificate_path).status_code == 200
     new = client.put(share, headers=headers).json['verification_url']
     assert new != url
     assert guest.get(new).status_code == 200
@@ -354,10 +377,18 @@ def test_course_completion_notification_is_unique_after_adding_a_lesson(client):
     extra = teacher.post(f'/api/v1/instructor/courses/{course_id}/lessons',
                          json={'title': 'Revisão complementar', 'status': 'published'}, headers=teacher_headers)
     assert extra.status_code == 201
-    assert client.get(f'/api/v1/me/certificates/{course_id}').status_code == 409
+    path = f'/api/v1/me/certificates/{course_id}'
+    name = {'holder_name': 'Ana Maria Martins'}
+    assert client.put(path, json=name, headers=student_headers).status_code == 409
     assert client.put(f"/api/v1/lessons/{extra.json['lesson']['id']}/completion",
                       headers=student_headers).json['progress_percent'] == 100
-    certificate = client.get(f'/api/v1/me/certificates/{course_id}')
+    assert client.put(path, json=name, headers=student_headers).status_code == 200
+    new_lesson = teacher.post(f'/api/v1/instructor/courses/{course_id}/lessons',
+                              json={'title': 'Material complementar', 'status': 'published'}, headers=teacher_headers)
+    assert new_lesson.status_code == 201
+    enrollment, = client.get('/api/v1/me/enrollments').json['items']
+    assert enrollment['certificate_available'] and enrollment['progress_percent'] < 100
+    certificate = client.get(path)
     assert certificate.status_code == 200
     assert "script-src 'self' 'nonce-" in certificate.headers['Content-Security-Policy']
     with client.application.app_context():

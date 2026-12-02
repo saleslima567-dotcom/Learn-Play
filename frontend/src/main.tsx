@@ -191,6 +191,9 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
   `/api/v1/courses/${course.id}/assessments/${assessment.id}/attempts`,
   { method: 'POST', body: JSON.stringify({ answers }) },
 )}/>:course?<Detail c={course} selectedLesson={selectedLesson} user={user} enrollment={enrollments.find(e=>e.course_id===course.id)} back={()=>SActive(null)} join={()=>void join(course)} learn={()=>void learn(course)} login={()=>SM('login')} start={()=>startCourse(course)}
+  saveCertificateName={async name => (await api<{holder_name:string}>(`/api/v1/me/certificates/${course.id}`, {
+    method: 'PUT', body: JSON.stringify({holder_name: name}),
+  })).holder_name}
   updateCertificate={async method => {
     const data = await api<{verification_url:string} | undefined>(`/api/v1/me/certificates/${course.id}/share`, {method});
     return data?.verification_url ?? null;
