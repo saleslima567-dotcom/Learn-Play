@@ -231,20 +231,8 @@ footer{font-size:12px;padding:22px 20px 26px}
 .footer-links{display:flex;align-items:center;gap:18px}
 .footer-links button{padding:6px 0;border:0;background:none;color:var(--muted);font-size:11px;transition:color .18s,transform .18s}
 .footer-links button:hover{color:var(--purple);transform:translateY(-1px)}
-.info-page{max-width:1080px;min-height:65vh;padding-top:46px}
-.info-page>.back{display:table;margin:0 0 22px}
-.info-page>.eyebrow{display:flex}
-.info-page>h1{max-width:760px;margin:14px 0;font:800 42px/1.12 Manrope;letter-spacing:-2px;color:var(--ink)}
-.info-page>h1 em{font-style:normal;color:var(--purple)}
-.info-page>p{max-width:650px;color:var(--muted);font-size:14px;line-height:1.75}
-.info-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin:30px 0}
-.info-card{padding:22px;border:1px solid var(--line);border-radius:13px;background:var(--surface,#fff);box-shadow:0 8px 25px #30265d08;transition:transform .2s,border-color .2s,box-shadow .2s}
-.info-card:hover{transform:translateY(-3px);border-color:#d9d0f7;box-shadow:0 14px 32px #30265d12}
-.info-card>span{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:#f1edff;color:var(--purple)}
-.info-card h2{margin:15px 0 7px;color:var(--ink);font:700 16px Manrope}
-.info-card p{margin:0;color:var(--muted);font-size:13px;line-height:1.7}
 footer .footbrand{color:var(--ink)}
-@media(max-width:620px){.info-page{padding-top:30px}.info-page>h1{font-size:34px;letter-spacing:-1.4px}.info-grid{grid-template-columns:1fr;gap:11px;margin:22px 0}.info-card{padding:18px}.footer-links{gap:14px}footer{flex-wrap:wrap}.footer-links{margin-left:auto}}
+@media(max-width:620px){.footer-links{gap:14px}footer{flex-wrap:wrap}.footer-links{margin-left:auto}}
 
 
 /* Marca LearnPlay em cabeçalhos estreitos */
@@ -287,8 +275,7 @@ textarea:focus-visible {
   outline: 2px solid var(--purple);
   outline-offset: 3px;
 }
-.card,
-.info-card {
+.card {
   transition:
     transform var(--lp-motion-normal) var(--lp-motion-ease),
     border-color var(--lp-motion-normal) ease,
@@ -327,7 +314,7 @@ textarea:focus-visible {
     transition-duration: .01ms !important;
   }
   .card:hover, .card:focus-within,
-  .info-card:hover, .primary:hover, .cardfoot button:hover {
+  .primary:hover, .cardfoot button:hover {
     transform: none !important;
   }
 }

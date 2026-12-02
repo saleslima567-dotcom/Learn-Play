@@ -1,5 +1,6 @@
 // TypeScript / frontend/src/main.tsx / React 19 + Vite 8 / LearnPlay web client
-import React,{lazy,Suspense,useEffect,useState}from'react';import{createRoot}from'react-dom/client';import{ArrowRight,GraduationCap,LogOut,Moon,Play,Search,Sun}from'lucide-react';import { Detail, Favorites, InfoPage, Mine } from './components/CatalogPages';
+import React,{lazy,Suspense,useEffect,useState}from'react';import{createRoot}from'react-dom/client';import{ArrowRight,GraduationCap,LogOut,Moon,Play,Search,Sun}from'lucide-react';import { Detail, Mine } from './components/CatalogPages';
+import { AboutPage, Favorites, HelpPage } from './components/StudentPages';
 import { WeeklyMission } from './features/WeeklyMission';
 import type { U, L, A, C, E, AssessmentResult } from './model';
 import { PaymentCheckout, readPaymentEnrollment } from './features/PaymentCheckout';
@@ -22,7 +23,7 @@ let csrf='';
 async function api<T>(path:string,init:RequestInit={},csrfRetry=false):Promise<T>{const h=new Headers(init.headers);if(init.body)h.set('Content-Type','application/json');const mutating=['POST','PUT','PATCH','DELETE'].includes((init.method||'GET').toUpperCase());if(mutating){if(!csrf)csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;h.set('X-CSRF-Token',csrf)}const r=await fetch(path,{...init,headers:h,credentials:'include'});if(r.status===204)return undefined as T;const d=await r.json().catch(()=>({}));if(!r.ok&&r.status===403&&mutating&&!csrfRetry&&/csrf/i.test(d.detail||'')){csrf='';csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;return api<T>(path,init,true)}if(r.status===401&&!path.startsWith('/api/v1/auth/')) window.dispatchEvent(new Event('learnplay-session-ended'));if(!r.ok)throw Error(d.detail||`Erro ${r.status}`);return d}
 const initialView = () => readPaymentEnrollment() ? 'payment' : readDiscoveryPage();
 const cats=['Todos','Programação','Design','Tecnologia','Negócios'];
-function App(){const queryClient = useQueryClient();const[user,SUser]=useState<U|null>(null),[enrollments,SE]=useState<E[]>([]),[favorites,SFav]=useState<C[]>([]),[course,SActive]=useState<C|null>(null),[cat,SCat]=useState(''),[level,setLevel]=useState(''),[search,SS]=useState(''),[view,setView]=useState<string>(initialView),[selectedLesson,setSelectedLesson]=useState<string>(),[modal,SM]=useState(''),[loading,SL]=useState(true),[drawer,SD]=useState(false),[theme,STheme]=useState<'light'|'dark'>(()=>{try{return localStorage.getItem('learnplay-theme')==='dark'?'dark':'light'}catch{return'light'}});useEffect(()=>{document.documentElement.dataset.theme=theme;document.documentElement.classList.toggle('dark',theme==='dark');document.documentElement.style.colorScheme=theme;try{localStorage.setItem('learnplay-theme',theme)}catch{}},[theme]);const note=(message:string)=>toast(message,{duration:4500});const reduceMotion=useReducedMotion();
+function App(){const queryClient = useQueryClient();const[user,SUser]=useState<U|null>(null),[enrollments,SE]=useState<E[]>([]),[course,SActive]=useState<C|null>(null),[cat,SCat]=useState(''),[level,setLevel]=useState(''),[search,SS]=useState(''),[view,setView]=useState<string>(initialView),[selectedLesson,setSelectedLesson]=useState<string>(),[modal,SM]=useState(''),[loading,SL]=useState(true),[drawer,SD]=useState(false),[theme,STheme]=useState<'light'|'dark'>(()=>{try{return localStorage.getItem('learnplay-theme')==='dark'?'dark':'light'}catch{return'light'}});useEffect(()=>{document.documentElement.dataset.theme=theme;document.documentElement.classList.toggle('dark',theme==='dark');document.documentElement.style.colorScheme=theme;try{localStorage.setItem('learnplay-theme',theme)}catch{}},[theme]);const note=(message:string)=>toast(message,{duration:4500});const reduceMotion=useReducedMotion();
 const resetAvailability = useQuery({
   queryKey: ['password-reset-availability'],
   queryFn: ({signal}) => api<{enabled:boolean}>('/api/v1/auth/password-reset/availability', {signal}),
@@ -53,7 +54,7 @@ function SV(next: string) {
 const menuToggle = React.useRef<HTMLButtonElement>(null);
 
 function goToPage(next: string) {
-  const focusPage = drawer;
+  const focusPage = drawer || Boolean(document.activeElement?.closest('main, footer'));
   SD(false);
   SActive(null);
   SV(next);
@@ -87,14 +88,22 @@ useEffect(() => {
   return () => window.removeEventListener('popstate', restore);
 }, []);
 const courseQuery=useQuery({queryKey:['catalog','courses',user?.id??'public'],queryFn:async()=> (await api<{items:C[]}>('/api/v1/courses')).items});const courses=courseQuery.data??[];
-async function refresh(){await queryClient.invalidateQueries({queryKey:['catalog','courses']});if(user)SE((await api<{items:E[]}>('/api/v1/me/enrollments')).items)}useEffect(()=>{void(async()=>{try{csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;const me=await api<{user:U}>('/api/v1/me').catch(()=>null);if(me)SUser(me.user);await queryClient.invalidateQueries({queryKey:['catalog','courses']})}catch(e){note((e as Error).message)}finally{SL(false)}})()},[]);useEffect(()=>{if(user){void api<{items:E[]}>('/api/v1/me/enrollments').then(x=>SE(x.items)).catch(e=>note(e.message));if(user.role==='student')void api<{items:C[]}>('/api/v1/me/favorites').then(x=>SFav(x.items)).catch(e=>note(e.message));else SFav([])}else{SE([]);SFav([])}},[user]);
+const favoritesOptions = {
+  queryKey: ['favorites', user?.id] as const,
+  queryFn: async ({signal}: {signal: AbortSignal}) =>
+    (await api<{items:C[]}>('/api/v1/me/favorites', {signal})).items,
+};
+const favoritesQuery = useQuery({ ...favoritesOptions, enabled: user?.role === 'student' });
+const favorites = favoritesQuery.data ?? [];
+const changingFavorites = React.useRef(new Set<string>());
+async function refresh(){await queryClient.invalidateQueries({queryKey:['catalog','courses']});if(user)SE((await api<{items:E[]}>('/api/v1/me/enrollments')).items)}useEffect(()=>{void(async()=>{try{csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;const me=await api<{user:U}>('/api/v1/me').catch(()=>null);if(me)SUser(me.user);await queryClient.invalidateQueries({queryKey:['catalog','courses']})}catch(e){note((e as Error).message)}finally{SL(false)}})()},[]);useEffect(()=>{if(user){void api<{items:E[]}>('/api/v1/me/enrollments').then(x=>SE(x.items)).catch(e=>note(e.message))}else{SE([])}},[user]);
 useEffect(() => {
   if (!user) return;
   const endSession = () => {
     csrf = '';
     SUser(null);
     SE([]);
-    SFav([]);
+    queryClient.removeQueries({queryKey: ['favorites', user.id], exact: true});
     SActive(null);
     SD(false);
     setView(initialView());
@@ -102,7 +111,7 @@ useEffect(() => {
   };
   window.addEventListener('learnplay-session-ended', endSession);
   return () => window.removeEventListener('learnplay-session-ended', endSession);
-}, [user]);
+}, [user, queryClient]);
 const pendingResume = React.useRef(Promise.resolve());
 const startAfterAuth = React.useRef<C | null>(null);
 const enrolling = React.useRef(false);
@@ -168,7 +177,54 @@ async function join(c: C, start = false) {
     enrolling.current = false;
   }
 }
-async function learn(c:C, requestedLessonId?:string){try{await pendingResume.current;const d=await api<{items:{lessons:L[]}[];progress_percent:number}>(`/api/v1/courses/${c.id}/lessons`),detail=await api<C>(`/api/v1/courses/${c.id}`),resume=await api<{lesson_id:string|null}>(`/api/v1/me/resume/${c.id}`);detail.lessons=d.items.flatMap(x=>x.lessons);detail.resume_lesson_id=requestedLessonId ?? resume.lesson_id;SActive(detail);SV('learn')}catch(e){note((e as Error).message)}}async function toggleFavorite(c:C){if(!user){SM('login');note('entre para salvar cursos favoritos.');return}if(user.role!=='student'){note('favoritos estão disponíveis para alunos.');return}const exists=favorites.some(x=>x.id===c.id);try{if(exists){await api(`/api/v1/me/favorites/${c.id}`,{method:'DELETE'});SFav(favorites.filter(x=>x.id!==c.id));note('curso removido dos favoritos.')}else{await api(`/api/v1/me/favorites/${c.id}`,{method:'POST'});SFav([c,...favorites]);note('curso salvo nos favoritos.')}}catch(e){note((e as Error).message)}}async function logout(){await pendingResume.current;try{await api('/api/v1/auth/logout',{method:'POST'})}catch(error){if((error as Error).message!=='Autenticação necessária'){note((error as Error).message);return}}csrf='';SUser(null);SFav([]);SActive(null);SV('home');note('sessão encerrada')}
+async function learn(c:C, requestedLessonId?:string){try{await pendingResume.current;const d=await api<{items:{lessons:L[]}[];progress_percent:number}>(`/api/v1/courses/${c.id}/lessons`),detail=await api<C>(`/api/v1/courses/${c.id}`),resume=await api<{lesson_id:string|null}>(`/api/v1/me/resume/${c.id}`);detail.lessons=d.items.flatMap(x=>x.lessons);detail.resume_lesson_id=requestedLessonId ?? resume.lesson_id;SActive(detail);SV('learn')}catch(e){note((e as Error).message)}}
+async function toggleFavorite(course: C) {
+  if (!user) {
+    SM('login');
+    note('entre para salvar cursos favoritos.');
+    return;
+  }
+  if (user.role !== 'student') {
+    note('favoritos estão disponíveis para alunos.');
+    return;
+  }
+  const key = `${user.id}:${course.id}`;
+  if (changingFavorites.current.has(key)) return;
+  changingFavorites.current.add(key);
+  try {
+    const saved = await queryClient.ensureQueryData(favoritesOptions);
+    const removing = saved.some(item => item.id === course.id);
+    await api(`/api/v1/me/favorites/${course.id}`, { method: removing ? 'DELETE' : 'POST' });
+    await queryClient.cancelQueries({queryKey: favoritesOptions.queryKey, exact: true});
+    queryClient.setQueryData<C[]>(favoritesOptions.queryKey, current => {
+      if (!current) return current;
+      const remaining = current.filter(item => item.id !== course.id);
+      return removing ? remaining : [course, ...remaining];
+    });
+    note(removing ? 'curso removido dos favoritos.' : 'curso salvo nos favoritos.');
+    return true;
+  } catch (error) {
+    note((error as Error).message);
+  } finally {
+    changingFavorites.current.delete(key);
+  }
+}
+async function logout(){
+  await pendingResume.current;
+  try { await api('/api/v1/auth/logout',{method:'POST'}); }
+  catch(error) {
+    if((error as Error).message!=='Autenticação necessária'){
+      note((error as Error).message);
+      return;
+    }
+  }
+  queryClient.removeQueries({queryKey: favoritesOptions.queryKey, exact: true});
+  csrf='';
+  SUser(null);
+  SActive(null);
+  SV('home');
+  note('sessão encerrada');
+}
 const paymentEnrollmentId = view === 'payment' ? readPaymentEnrollment() : null;
 return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><header onKeyDown={event => {
   if (event.key === 'Escape' && drawer && !modal) {
@@ -206,7 +262,11 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
   : <main className="payment-page"><h1>Pagamento de teste</h1><p>Entre com uma conta de aluno para acessar sua matrícula.</p>
       {!user && <button className="primary" onClick={()=>SM('login')}>Entrar</button>}</main>)
   :view==='projects'||view==='topics'?<Discovery mode={view} courses={courses} open={open}
-  pending={courseQuery.isPending} failed={courseQuery.isError} retry={()=>void courseQuery.refetch()}/>:view==='weekly'?<WeeklyMission/>:view==='mine'?<Mine items={enrollments} open={learn} detail={open} explore={()=>SV('home')} payment={openPayment}/>:view==='favorites'?<Favorites items={favorites} open={open} toggle={toggleFavorite} explore={()=>SV('home')}/>:view==='teacher'?<Teacher note={note}/>:view==='about'?<InfoPage type="about" back={()=>SV('home')}/>:view==='help'?<InfoPage type="help" back={()=>SV('home')}/>:view==='admin'?<Admin note={note} currentUserId={user?.id||''}/>:<><main>
+  pending={courseQuery.isPending} failed={courseQuery.isError} retry={()=>void courseQuery.refetch()}/>:view==='weekly'?<WeeklyMission/>:view==='mine'?<Mine items={enrollments} open={learn} detail={open} explore={()=>SV('home')} payment={openPayment}/>:view==='favorites'?<Favorites items={favorites} open={open} toggle={toggleFavorite} explore={() => goToPage('home')}
+  pending={favoritesQuery.isPending} failed={favoritesQuery.isError} retry={() => void favoritesQuery.refetch()}/>
+  :view==='teacher'?<Teacher note={note}/>
+  :view==='about'?<AboutPage explore={() => goToPage('home')} help={() => goToPage('help')}/>
+  :view==='help'?<HelpPage recover={() => SM('forgot')} myCourses={() => goToPage('mine')} signedIn={user?.role === 'student'}/>:view==='admin'?<Admin note={note} currentUserId={user?.id||''}/>:<><main>
 <section className="hero explore-intro" aria-labelledby="explore-title">
   <div>
     <h1 id="explore-title">Seu próximo passo <em>começa aqui.</em></h1>
@@ -217,7 +277,7 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
 <CourseExplorer courses={courses} favorites={favorites} enrollments={enrollments} category={cat} level={level} search={search}
   setCategory={SCat} setLevel={setLevel} setSearch={SS} open={open} learn={learn} toggle={toggleFavorite}
   pending={courseQuery.isPending} failed={courseQuery.isError} retry={()=>void courseQuery.refetch()}/>
-<section className="banner" data-reveal><i><GraduationCap/></i><div><b>ensina algo que você domina?</b><small>compartilhe sua experiência com quem quer aprender.</small></div><button onClick={()=>user?.role==='instructor'?SV('teacher'):SM('register')}>conheça a área de ensino　→</button></section></main><footer><b className="footbrand">▣ LearnPlay</b><small>© 2026 LearnPlay · aprender abre caminhos</small><div className="footer-links"><button onClick={()=>{SActive(null);SV('home')}}>cursos</button><button onClick={()=>SV('about')}>sobre</button><button onClick={()=>SV('help')}>ajuda</button></div></footer></>}</motion.div>{modal&&<Suspense fallback={<p className="auth-loading" role="status">Abrindo acesso…</p>}><Auth mode={modal} close={()=>{startAfterAuth.current=null;SM('')}} submit={auth} setMode={SM}
+<section className="banner" data-reveal><i><GraduationCap/></i><div><b>ensina algo que você domina?</b><small>compartilhe sua experiência com quem quer aprender.</small></div><button onClick={()=>user?.role==='instructor'?SV('teacher'):SM('register')}>conheça a área de ensino　→</button></section></main><footer><b className="footbrand">▣ LearnPlay</b><small>© 2026 LearnPlay · aprender abre caminhos</small><div className="footer-links"><button onClick={()=>goToPage('home')}>cursos</button><button onClick={()=>goToPage('about')}>sobre</button><button onClick={()=>goToPage('help')}>ajuda</button></div></footer></>}</motion.div>{modal&&<Suspense fallback={<p className="auth-loading" role="status">Abrindo acesso…</p>}><Auth mode={modal} close={()=>{startAfterAuth.current=null;SM('')}} submit={auth} setMode={SM}
       recoveryStatus={resetAvailability.isFetching ? 'loading' : resetAvailability.isError ? 'error' :
         resetAvailability.data?.enabled ? 'available' : 'unavailable'}
       retryRecovery={() => void resetAvailability.refetch()}
