@@ -609,8 +609,8 @@ def create_app(test_config=None):
             return problem(422, 'Use um e-mail sem termos ofensivos antes do @.')
 
         response = make_response(jsonify(message=(
-            'Se este e-mail puder ser usado no cadastro, você receberá um link para criar sua conta. '
-            'Confira também a pasta de spam. Se já tem conta, entre ou recupere a senha.'
+            'Para uma conta nova, procure o link de cadastro na caixa de entrada ou no spam. '
+            'Se você já tem conta, entre ou use a recuperação de senha.'
         )), 202)
 
         @response.call_on_close

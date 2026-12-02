@@ -54,6 +54,7 @@ function SV(next: string) {
   setView(next);
 }
 const menuToggle = React.useRef<HTMLButtonElement>(null);
+const lastSignedOutEmail = React.useRef('');
 
 function goToPage(next: string) {
   const focusPage = drawer || Boolean(document.activeElement?.closest('main, footer'));
@@ -220,6 +221,7 @@ async function logout(){
       return;
     }
   }
+  lastSignedOutEmail.current = user?.email ?? '';
   queryClient.removeQueries({queryKey: favoritesOptions.queryKey, exact: true});
   csrf='';
   SUser(null);
@@ -283,6 +285,7 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
       recoveryStatus={resetAvailability.isFetching ? 'loading' : resetAvailability.isError ? 'error' :
         resetAvailability.data?.enabled ? 'available' : 'unavailable'}
       retryRecovery={() => void resetAvailability.refetch()}
+      recentAccountEmail={user?.email ?? lastSignedOutEmail.current}
       requestRegistration={async email => (await api<{message:string}>('/api/v1/auth/registration-email/request', {
         method: 'POST', body: JSON.stringify({email}),
       })).message}

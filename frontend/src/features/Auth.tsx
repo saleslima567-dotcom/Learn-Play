@@ -12,6 +12,7 @@ type AuthProps = {
   close: () => void;
   submit: (email: string, password: string) => Promise<void>;
   requestRegistration: (email: string) => Promise<string>;
+  recentAccountEmail: string;
   setMode: (mode: string) => void;
   requestReset: (email: string) => Promise<string>;
   recoveryStatus: 'loading' | 'available' | 'unavailable' | 'error';
@@ -25,8 +26,9 @@ const recoveryDescriptions: Record<AuthProps['recoveryStatus'], string> = {
   error: 'Não foi possível verificar a recuperação por e-mail.',
 };
 
-export default function Auth({mode, close, submit, setMode, requestRegistration, requestReset, recoveryStatus, retryRecovery}: AuthProps) {
+export default function Auth({mode, close, submit, setMode, requestRegistration, requestReset, recoveryStatus, retryRecovery, recentAccountEmail}: AuthProps) {
   const [notice, setNotice] = useState('');
+  const [recognizedAccount, setRecognizedAccount] = useState(false);
   const opener = React.useRef<HTMLElement | null>(null);
   const title = React.useRef<HTMLHeadingElement>(null);
   const recovering = mode === 'forgot';
@@ -37,6 +39,7 @@ export default function Auth({mode, close, submit, setMode, requestRegistration,
   useEffect(() => {
     clearErrors();
     setNotice('');
+    setRecognizedAccount(false);
   }, [mode, clearErrors]);
   useEffect(() => {
     if (recovering && !canRequestReset) {
@@ -46,8 +49,8 @@ export default function Auth({mode, close, submit, setMode, requestRegistration,
     }
   }, [mode, recovering, canRequestReset, setFocus]);
   useEffect(() => {
-    if (notice) title.current?.focus();
-  }, [notice]);
+    if (notice || recognizedAccount) title.current?.focus();
+  }, [notice, recognizedAccount]);
 
   const go=async(values:AuthFields)=>{
     if (recovering) {
@@ -57,6 +60,10 @@ export default function Auth({mode, close, submit, setMode, requestRegistration,
       return;
     }
     if (registering) {
+      if (recentAccountEmail && values.email.trim().toLowerCase() === recentAccountEmail.trim().toLowerCase()) {
+        setRecognizedAccount(true);
+        return;
+      }
       try { setNotice(await requestRegistration(values.email)); }
       catch (failure) { setError('root', { message: (failure as Error).message }); }
       return;
@@ -68,6 +75,13 @@ export default function Auth({mode, close, submit, setMode, requestRegistration,
     try { await submit(values.email, values.password); }
     catch (failure) { setError('root', { message: (failure as Error).message }); }
   };
+  const registrationResult = registering && (Boolean(notice) || recognizedAccount);
+  const heading = recovering ? 'Recuperar senha' : signingIn ? 'Bem-vindo de volta'
+    : recognizedAccount ? 'Você já tem uma conta' : notice ? 'Próximo passo' : 'Criar conta';
+  const description = recovering ? recoveryDescriptions[recoveryStatus] : signingIn ? 'Entre para acessar seus cursos.'
+    : recognizedAccount ? 'Você usou esse e-mail para entrar no LearnPlay nesta página.'
+    : notice ? notice : 'Informe seu e-mail para receber o link de cadastro.';
+
   return <Dialog.Root open onOpenChange={open => { if (!open) close(); }}>
     <Dialog.Portal><Dialog.Overlay className="veil" onClick={event => {
       if (event.target === event.currentTarget) close();
@@ -86,17 +100,18 @@ export default function Auth({mode, close, submit, setMode, requestRegistration,
       }}>
     <button className="close" type="button" aria-label="Fechar" onClick={close}><X/></button><i aria-hidden="true"><GraduationCap/></i>
     <small className="eyebrow">sua próxima conquista começa aqui</small>
-    <Dialog.Title ref={title} tabIndex={-1}>{recovering ? 'Recuperar senha' : signingIn ? 'Bem-vindo de volta' : notice ? 'Confira seu e-mail' : 'Criar conta'}</Dialog.Title>
-    <Dialog.Description aria-live={recovering ? 'polite' : undefined}>
-      {recovering ? recoveryDescriptions[recoveryStatus] : registering ? 'Confirme seu e-mail para concluir o cadastro.' : 'Entre para acessar seus cursos.'}
-    </Dialog.Description>
-    {(recovering || registering) && notice ? <>
-        <p role="status">{notice}</p>
-        {registering && <button type="button" className="auth-reset-link" onClick={() => {
+    <Dialog.Title ref={title} tabIndex={-1}>{heading}</Dialog.Title>
+    <Dialog.Description aria-live={recovering ? 'polite' : undefined}>{description}</Dialog.Description>
+    {registrationResult ? <div className="auth-recovery-actions">
+        <button type="button" className="auth-reset-link" onClick={() => setMode('login')}>Entrar na minha conta</button>
+        <button type="button" className="auth-reset-link" onClick={() => setMode('forgot')}>Recuperar senha</button>
+        <button type="button" className="auth-reset-link" onClick={() => {
           setNotice('');
+          setRecognizedAccount(false);
           requestAnimationFrame(() => setFocus('email'));
-        }}>Alterar e-mail ou solicitar outro link</button>}
-      </>
+        }}>{recognizedAccount ? 'Cadastrar com outro e-mail' : 'Alterar e-mail ou solicitar outro link'}</button>
+      </div>
+      : recovering && notice ? <p role="status">{notice}</p>
       : (!recovering || canRequestReset) && <form noValidate onSubmit={handleSubmit(go)}>
       <label>E-mail<input required type="email" maxLength={254} autoComplete="email" aria-invalid={!!errors.email} {...register('email')}/>{errors.email&&<small className="error" role="alert">{errors.email.message}</small>}</label>
       {signingIn && <label>Senha<input required type="password" autoComplete="current-password" aria-invalid={!!errors.password} {...register('password')}/>{errors.password&&<small className="error" role="alert">{errors.password.message}</small>}</label>}
@@ -111,7 +126,7 @@ export default function Auth({mode, close, submit, setMode, requestRegistration,
       <button type="button" className="auth-reset-link" disabled={isSubmitting}
         onClick={() => setMode('login')}>Voltar para entrar</button>
     </div>}
-    {mode!=='forgot'&&<small className="switch">{mode==='login'?'ainda não tem conta?':'já tem conta?'} <button type="button" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'crie agora':'entrar'}</button></small>}
+    {!recovering && !registrationResult && <small className="switch">{mode==='login'?'ainda não tem conta?':'já tem conta?'} <button type="button" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'crie agora':'entrar'}</button></small>}
     {['localhost','127.0.0.1'].includes(window.location.hostname)&&<div className="demo"><b>contas para teste local</b><span>aluno: aluna@learnplay.local · Aluno12345!</span><span>professor: professor@learnplay.local · Professor123!</span><span>admin: admin@learnplay.local · Admin123456!</span></div>}
   </Dialog.Content></Dialog.Overlay></Dialog.Portal>
   </Dialog.Root>
