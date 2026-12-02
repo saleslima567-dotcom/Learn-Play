@@ -15,9 +15,9 @@ Em um banco vazio, execute `python -m alembic upgrade head` a partir de `backend
 O deploy atual ainda carrega as tabelas com `init_db.py`. As revisões são executadas explicitamente. A CI verifica a migração inicial e os testes da API em PostgreSQL 17. A suíte aceita `LEARNPLAY_TEST_DATABASE_URL` para um banco descartável e local chamado `learnplay_test`.
 
 
-## Recuperação de senha no Render
+## E-mails de cadastro e recuperação de senha no Render
 
-Configure o envio pela API HTTPS da Brevo. Verifique um remetente em **Senders, Domains & Dedicated IPs** na Brevo e deixe o rastreamento de cliques desativado para os e-mails de recuperação. Em **Environment** no serviço LearnPlay original, cadastre:
+Configure o envio pela API HTTPS da Brevo. Verifique um remetente em **Senders, Domains & Dedicated IPs** na Brevo e deixe o rastreamento de cliques desativado para os e-mails de autenticação. Em **Environment** no serviço LearnPlay original, cadastre:
 
 | Variável | Valor |
 | --- | --- |
@@ -25,6 +25,8 @@ Configure o envio pela API HTTPS da Brevo. Verifique um remetente em **Senders, 
 | `PASSWORD_RESET_FROM_EMAIL` | E-mail remetente verificado |
 | `PUBLIC_APP_ORIGIN` | `https://learnplay-lzk9.onrender.com` |
 
-O botão **Esqueci minha senha** fica visível no login. Até o envio ser configurado, a tela informa que a recuperação está indisponível. A configuração é lida na inicialização do serviço. Após o deploy, confira a entrega e o login com a nova senha usando uma conta própria. O aviso da tela é genérico para endereços existentes e inexistentes. O token bruto fica apenas no link enviado e na memória durante a operação. O banco guarda o hash. Em produção, não inclua tokens em logs nem publique a chave da Brevo.
+Em **Criar conta**, a pessoa informa o e-mail e recebe um link válido por 60 minutos. A conta só é criada quando ela abre esse link e define o nome e a senha. Uma nova solicitação substitui o link anterior. Sem um provedor configurado, a API recusa pedidos de envio para cadastro. As contas existentes mantêm o acesso e a recuperação de senha.
+
+O botão **Esqueci minha senha** fica visível no login. Até o envio ser configurado, a tela informa que a recuperação está indisponível. A configuração é lida na inicialização do serviço. Após o deploy, confira a entrega e o login com a nova senha usando uma conta própria. O aviso da tela é genérico para endereços existentes e inexistentes. O token bruto fica no link enviado e na memória durante a operação. O banco guarda o hash. Os dois fluxos têm respostas genéricas, limites de solicitações e tokens de uso único. Em produção, não inclua tokens em logs nem publique a chave da Brevo.
 
 No cadastro, o filtro multilíngue é aplicado ao nome, à parte do e-mail antes do `@` e à senha. A redefinição verifica a nova senha. Os valores originais seguem para os fluxos normais de autenticação, sem transformação pelo filtro. Contas já existentes continuam podendo entrar com as credenciais atuais.

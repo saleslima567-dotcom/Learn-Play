@@ -91,7 +91,7 @@ def test_free_enrollment_and_lesson_progress_are_idempotent(client):
     assert len(client.get(f"/api/v1/courses/{course['id']}").json['completed_lesson_ids']) == 1
 
 
-def test_dashboard_resume_uses_the_students_published_lesson(client):
+def test_dashboard_resume_uses_the_students_published_lesson(client, registration_token):
     token = login(client, 'aluna@learnplay.local', 'Aluno12345!')
     headers = {'X-CSRF-Token': token}
     course = next(row for row in client.get('/api/v1/courses').json['items'] if 'Python' in row['title'])
@@ -110,7 +110,7 @@ def test_dashboard_resume_uses_the_students_published_lesson(client):
 
     other = client.application.test_client()
     registration = other.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(other)},
-                              json={'name': 'Outro aluno', 'email': 'outro@example.test', 'password': 'TesteAluno123!'})
+                              json={'name': 'Outro aluno', 'token': registration_token(other, 'outro@example.test'), 'password': 'TesteAluno123!'})
     other.post(f'/api/v1/courses/{course_id}/enrollments', headers={'X-CSRF-Token': registration.json['csrf_token']})
     assert other.get('/api/v1/me/enrollments').json['items'][0]['resume_lesson']['id'] == lessons[0]['id']
 
@@ -286,7 +286,7 @@ def test_project_achievement_requires_completion_and_remains_private(client):
     assert other.put(path, json={'url': url}, headers={'X-CSRF-Token': instructor}).status_code == 403
 
 
-def test_demo_payment_and_receipt_belong_to_enrolled_student(client):
+def test_demo_payment_and_receipt_belong_to_enrolled_student(client, registration_token):
     token = login(client, 'aluna@learnplay.local', 'Aluno12345!')
     headers = {'X-CSRF-Token': token}
     course = next(x for x in client.get('/api/v1/courses').json['items'] if x['price'] > 0)
@@ -296,7 +296,7 @@ def test_demo_payment_and_receipt_belong_to_enrolled_student(client):
 
     other = client.application.test_client()
     registered = other.post('/api/v1/auth/register', headers={'X-CSRF-Token': csrf(other)},
-                            json={'name': 'Outro aluno', 'email': 'outro@example.test', 'password': 'Teste12345!'})
+                            json={'name': 'Outro aluno', 'token': registration_token(other, 'outro@example.test'), 'password': 'Teste12345!'})
     other_headers = {'X-CSRF-Token': registered.json['csrf_token']}
     assert other.get(f'{path}/payment').status_code == 404
     assert other.get(payment['qr_url']).status_code == 404
