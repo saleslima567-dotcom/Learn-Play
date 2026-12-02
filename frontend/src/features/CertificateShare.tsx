@@ -24,7 +24,7 @@ export function CertificateShare({ initialUrl, update }: {
 
   return <section className="certificate-share" aria-labelledby={`${id}-title`}>
     <h2 id={`${id}-title`}>Compartilhar certificado</h2>
-    <p>Quem tiver o link poderá ver seu nome, o curso e a data de emissão do link.</p>
+    <p>Quem tiver o link poderá ver seu nome, o curso e a data de emissão do certificado.</p>
     {url ? <>
       <label htmlFor={id}>Link de verificação</label>
       <input id={id} type="url" readOnly value={new URL(url, window.location.origin).href}

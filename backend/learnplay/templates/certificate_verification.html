@@ -27,7 +27,8 @@
   <dl>
     <dt>Aluno</dt><dd>{{ certificate.holder_name }}</dd>
     <dt>Curso</dt><dd>{{ certificate.course_title }}</dd>
-    <dt>Link emitido em</dt><dd>{{ issued_on }}</dd>
+    <dt>Data de emissão</dt><dd>{{ issued_on }}</dd>
+    <dt>Código do certificado</dt><dd>{{ certificate_id }}</dd>
   </dl>
   {% else %}
   <h1>Link indisponível</h1>

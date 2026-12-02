@@ -7,7 +7,6 @@ import ipaddress
 import re
 import time
 import unicodedata
-from html import escape as html_escape
 import os
 import secrets
 import uuid
@@ -237,6 +236,19 @@ class Enrollment(db.Model):
     def public(self):
         return {'id': self.id, 'course_id': self.course_id, 'course': self.course.public(), 'status': self.status,
                 'created_at': self.created_at.isoformat(), 'progress_percent': progress_for(self.student_id, self.course_id)}
+
+
+class IssuedCertificate(db.Model):
+    enrollment_id = db.Column(db.String(36), db.ForeignKey('enrollment.id', ondelete='CASCADE'), primary_key=True)
+    holder_name = db.Column(db.String(100), nullable=False)
+    course_title = db.Column(db.String(140), nullable=False)
+    duration_minutes = db.Column(db.Integer, nullable=False)
+    issued_at = db.Column(db.DateTime(timezone=True), nullable=False, default=now_utc)
+
+
+def certificate_code(student_id, course_id):
+    identifier = uuid.uuid5(uuid.NAMESPACE_URL, f'learnplay:certificate:{student_id}:{course_id}')
+    return f'LP-{identifier.hex[:16].upper()}'
 
 
 class SharedCertificate(db.Model):
@@ -750,6 +762,8 @@ def create_app(test_config=None):
                 data['project_url'] = achievement.url if achievement else None
                 shared = db.session.get(SharedCertificate, enrollment.id)
                 data['certificate_verification_url'] = shared.verification_url() if shared else None
+                certificate = db.session.get(IssuedCertificate, enrollment.id) or shared
+                data['certificate_holder_name'] = certificate.holder_name if certificate else None
             data['completed_lesson_ids'] = [x.lesson_id for x in LessonCompletion.query.join(Lesson).join(Section).filter(LessonCompletion.student_id == g.user.id, Section.course_id == course.id).all()]
         return jsonify(data)
 
@@ -919,8 +933,13 @@ def create_app(test_config=None):
             DemoPayment.enrollment_id.in_([item.id for item in items if item.status == 'active']),
             DemoPayment.approved_at.is_not(None),
         )}
+        active_enrollment_ids = [item.id for item in items if item.status == 'active']
+        issued = db.session.query(IssuedCertificate.enrollment_id).filter(IssuedCertificate.enrollment_id.in_(active_enrollment_ids))
+        shared = db.session.query(SharedCertificate.enrollment_id).filter(SharedCertificate.enrollment_id.in_(active_enrollment_ids))
+        certificate_ids = {row.enrollment_id for row in issued.union(shared)}
         return jsonify(items=[{
             **item.public(), 'resume_lesson': targets.get(item.course_id),
+            'certificate_available': item.id in certificate_ids,
             'receipt_url': url_for('download_payment_receipt', enrollment_id=item.id) if item.id in paid_ids else None,
         } for item in items])
 
@@ -1053,6 +1072,43 @@ def create_app(test_config=None):
     def my_progress(course_id):
         return jsonify(course_id=course_id, progress_percent=progress_for(g.user.id, course_id))
 
+    @app.put('/api/v1/me/certificates/<course_id>')
+    @require_user('student')
+    def issue_certificate(course_id):
+        data = request.get_json(silent=True) or {}
+        raw_name = validated_text(data.get('holder_name'), 'Nome completo', 2, 100)
+        name = ' '.join(unicodedata.normalize('NFC', raw_name).split())
+        words = name.split()
+        if (len(name) > 100 or len(words) < 2
+                or not all(any(char.isalpha() for char in word) for word in words)
+                or any(unicodedata.category(char)[0] not in 'LM' and char not in " -’'." for char in name)):
+            return problem(422, 'Informe seu nome e sobrenome como devem aparecer no certificado.')
+        if has_offensive_name(name):
+            return problem(422, 'Informe um nome completo sem termos ofensivos.')
+
+        enrollment = active_enrollment(course_id, lock=True)
+        if not enrollment:
+            return problem(404, 'Curso ou matrícula ativa não encontrada')
+        issued = db.session.get(IssuedCertificate, enrollment.id)
+        shared = db.session.get(SharedCertificate, enrollment.id)
+        if issued is None:
+            if shared is None and not course_lessons_completed(g.user.id, course_id):
+                return problem(409, 'Conclua todas as aulas antes de emitir o certificado')
+            duration = 0 if shared else (db.session.query(func.sum(Lesson.duration_seconds))
+                .join(Section).filter(Section.course_id == course_id, Lesson.status == 'published').scalar() or 0)
+            issued = IssuedCertificate(
+                enrollment_id=enrollment.id, holder_name=name,
+                course_title=shared.course_title if shared else enrollment.course.title,
+                duration_minutes=duration // 60, issued_at=shared.issued_at if shared else now_utc(),
+            )
+            db.session.add(issued)
+        else:
+            issued.holder_name = name
+        if shared:
+            shared.holder_name = name
+        db.session.commit()
+        return jsonify(holder_name=name)
+
     @app.route('/api/v1/me/certificates/<course_id>/share', methods=['PUT', 'DELETE'])
     @require_user('student')
     def share_certificate(course_id):
@@ -1062,72 +1118,66 @@ def create_app(test_config=None):
         certificate = db.session.get(SharedCertificate, enrollment.id)
         if request.method == 'DELETE':
             if certificate:
+                issued = db.session.get(IssuedCertificate, enrollment.id)
+                if issued is None:
+                    db.session.add(IssuedCertificate(
+                        enrollment_id=enrollment.id, holder_name=certificate.holder_name,
+                        course_title=certificate.course_title, duration_minutes=0, issued_at=certificate.issued_at,
+                    ))
                 db.session.delete(certificate)
                 db.session.commit()
             return '', 204
         if certificate is None:
-            if not course_lessons_completed(g.user.id, course_id):
-                return problem(409, 'Conclua todas as aulas antes de compartilhar o certificado')
+            issued = db.session.get(IssuedCertificate, enrollment.id)
+            if issued is None:
+                return problem(409, 'Emita o certificado antes de gerar o link de verificação')
             certificate = SharedCertificate(enrollment_id=enrollment.id, token=secrets.token_urlsafe(24),
-                                            holder_name=g.user.name, course_title=enrollment.course.title)
+                                            holder_name=issued.holder_name, course_title=issued.course_title)
             db.session.add(certificate)
-        # Capture the URL before commit so a concurrent revoke cannot expire the ORM instance first.
         verification_url = certificate.verification_url()
         db.session.commit()
         return jsonify(verification_url=verification_url)
 
     @app.get('/certificados/verificar/<token>')
     def verify_shared_certificate(token):
-        certificate = None
+        row = None
         if len(token) == 32:
-            certificate = (SharedCertificate.query.join(Enrollment).join(User, User.id == Enrollment.student_id)
-                           .filter(SharedCertificate.token == token, Enrollment.status == 'active',
-                                   User.status == 'active').first())
-        if not certificate:
+            row = (db.session.query(SharedCertificate, Enrollment, IssuedCertificate)
+                   .join(Enrollment, Enrollment.id == SharedCertificate.enrollment_id)
+                   .join(User, User.id == Enrollment.student_id)
+                   .outerjoin(IssuedCertificate, IssuedCertificate.enrollment_id == Enrollment.id)
+                   .filter(SharedCertificate.token == token, Enrollment.status == 'active',
+                           User.status == 'active').first())
+        if row is None:
             return render_template('certificate_verification.html', certificate=None), 404
+        shared, enrollment, issued = row
+        certificate = issued or shared
         return render_template('certificate_verification.html', certificate=certificate,
+                               certificate_id=certificate_code(enrollment.student_id, enrollment.course_id),
                                issued_on=certificate.issued_at.strftime('%d/%m/%Y'))
 
     @app.get('/api/v1/me/certificates/<course_id>')
     @require_user('student')
     def course_certificate(course_id):
-        course = db.session.get(Course, course_id)
-        enrollment = Enrollment.query.filter_by(student_id=g.user.id, course_id=course_id, status='active').first()
-        if not course or not enrollment:
+        enrollment = active_enrollment(course_id)
+        if not enrollment:
             return problem(404, 'Curso ou matrícula ativa não encontrada')
-        if not course_lessons_completed(g.user.id, course_id):
-            return problem(409, 'Conclua todas as aulas antes de emitir o certificado')
-        certificate_id = uuid.uuid5(uuid.NAMESPACE_URL, f'learnplay:certificate:{g.user.id}:{course.id}').hex[:16].upper()
-        student_name = html_escape(g.user.name)
-        course_title = html_escape(course.title)
-        issued_on = now_utc().strftime('%d/%m/%Y')
+        issued = db.session.get(IssuedCertificate, enrollment.id)
+        shared = db.session.get(SharedCertificate, enrollment.id)
+        certificate = issued or shared
+        if not certificate:
+            return problem(409, 'Confirme seu nome completo na página do curso para emitir o certificado')
+        code = certificate_code(g.user.id, course_id)
+        hours, minutes = divmod(issued.duration_minutes if issued else 0, 60)
+        duration = ' '.join(part for part in (f'{hours} h' if hours else '', f'{minutes} min' if minutes else '') if part)
         nonce = secrets.token_urlsafe(24)
         g.certificate_script_nonce = nonce
-        page = f'''<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Certificado LearnPlay — {course_title}</title>
-<style>
-*{{box-sizing:border-box}}body{{margin:0;padding:32px;background:#f0eef7;color:#242239;font-family:Georgia,"Times New Roman",serif}}
-.sheet{{position:relative;display:flex;min-height:calc(100vh - 64px);align-items:center;justify-content:center;border:12px solid #7455e8;background:#fff;padding:8vw;text-align:center}}
-.sheet:before{{content:"";position:absolute;inset:12px;border:1px solid #d8d0f4;pointer-events:none}}
-.content{{max-width:900px}}.brand{{font:800 16px Arial,sans-serif;letter-spacing:4px;color:#7455e8;text-transform:uppercase}}
-h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{font:18px/1.7 Arial,sans-serif;color:#66647a}}
-.name{{margin:30px 0 12px;font-size:clamp(32px,5vw,52px);color:#4e3ba4}}.course{{font-size:clamp(22px,3vw,34px);font-weight:700}}
-.date{{margin-top:42px;font:14px Arial,sans-serif;color:#66647a}}.id{{margin-top:12px;font:11px Arial,sans-serif;color:#89879a}}
-.print{{display:block;margin:0 0 16px auto;border:0;border-radius:10px;background:#7455e8;color:white;padding:12px 16px;min-height:44px;font:700 14px Arial,sans-serif;cursor:pointer}}
-@media(max-width:540px){{body{{padding:12px}}.sheet{{border-width:6px;padding:28px 18px}}.content{{overflow-wrap:anywhere}}.print{{width:100%}}}}
-@media print{{@page{{size:A4 landscape;margin:0}}body{{padding:0;background:white}}.sheet{{min-height:100vh;border-width:12px}}.print{{display:none}}}}
-</style></head><body><button type="button" class="print" id="print-certificate">Imprimir / salvar em PDF</button>
-<main class="sheet"><div class="content"><div class="brand">LearnPlay · aprender abre caminhos</div><h1>Certificado de conclusão</h1>
-<p class="intro">Certificamos que</p><div class="name">{student_name}</div>
-<p class="intro">concluiu todas as aulas do curso</p><div class="course">{course_title}</div>
-<p class="date">Emitido em {issued_on}</p><p class="id">Identificador do certificado: LP-{certificate_id}</p></div></main>
-<script nonce="{nonce}">document.getElementById('print-certificate').addEventListener('click', () => window.print());</script>
-</body></html>'''
-        response = make_response(page)
-        response.headers['Content-Type'] = 'text/html; charset=utf-8'
-        response.headers['Cache-Control'] = 'no-store'
-        response.headers['Content-Disposition'] = f'inline; filename="certificado-learnplay-{certificate_id}.html"'
+        response = make_response(render_template(
+            'certificate.html', certificate=certificate, certificate_id=code, duration=duration,
+            issued_on=certificate.issued_at.strftime('%d/%m/%Y'), nonce=nonce,
+            verification_url=shared.verification_url() if shared else None,
+        ))
+        response.headers['Content-Disposition'] = f'inline; filename="certificado-learnplay-{code}.html"'
         return response
 
     @app.post('/api/v1/courses/<course_id>/assessments/<assessment_id>/attempts')
@@ -1334,6 +1384,7 @@ h1{{margin:44px 0 12px;font-size:clamp(38px,6vw,66px);font-weight:400}}.intro{{f
 
         enrollment_ids = db.session.query(Enrollment.id).filter_by(student_id=user.id).subquery()
         SharedCertificate.query.filter(SharedCertificate.enrollment_id.in_(enrollment_ids.select())).delete(synchronize_session=False)
+        IssuedCertificate.query.filter(IssuedCertificate.enrollment_id.in_(enrollment_ids.select())).delete(synchronize_session=False)
         DemoPayment.query.filter(DemoPayment.enrollment_id.in_(enrollment_ids.select())).delete(synchronize_session=False)
         PaymentEvent.query.filter(PaymentEvent.enrollment_id.in_(enrollment_ids.select())).delete(synchronize_session=False)
         AssessmentAttempt.query.filter_by(student_id=user.id).delete(synchronize_session=False)

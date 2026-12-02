@@ -53,7 +53,7 @@ export default function Auth({mode, close, submit, setMode, requestReset, recove
       setError('password',{message:'Informe a senha.'});return;
     }
     if(mode==='register'&&(!values.name||values.name.trim().length<2)){
-      setError('name',{message:'Informe seu nome com pelo menos 2 caracteres.'});return;
+      setError('name',{message:'Informe seu nome completo.'});return;
     }
     if(mode==='register'&&values.password.length<10){
       setError('password',{message:'A senha precisa ter ao menos 10 caracteres.'});return;
@@ -85,7 +85,7 @@ export default function Auth({mode, close, submit, setMode, requestReset, recove
     </Dialog.Description>
     {recovering && notice ? <p role="status">{notice}</p>
       : (!recovering || canRequestReset) && <form noValidate onSubmit={handleSubmit(go)}>
-      {mode==='register'&&<label>nome<input required minLength={2} maxLength={100} autoComplete="name" aria-invalid={!!errors.name} {...register('name')}/>{errors.name&&<small className="error" role="alert">{errors.name.message}</small>}</label>}
+      {mode==='register'&&<label>Nome completo<input required minLength={2} maxLength={100} autoComplete="name" aria-invalid={!!errors.name} {...register('name')}/>{errors.name&&<small className="error" role="alert">{errors.name.message}</small>}</label>}
       <label>e-mail<input required type="email" autoComplete="email" aria-invalid={!!errors.email} {...register('email')}/>{errors.email&&<small className="error" role="alert">{errors.email.message}</small>}</label>
       {mode!=='forgot'&&<label>senha<input required minLength={10} type="password" autoComplete={mode==='login'?'current-password':'new-password'} aria-invalid={!!errors.password} {...register('password')}/>{errors.password&&<small className="error" role="alert">{errors.password.message}</small>}</label>}
       {mode === 'login' && <button type="button" className="auth-reset-link auth-reset-link--login"

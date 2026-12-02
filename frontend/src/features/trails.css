@@ -75,10 +75,42 @@
 }
 .first-lesson-action { min-height: 44px; color: var(--purple); font-size: .9rem; }
 .discovery-actions { display: flex; gap: .5rem 1.25rem; flex-wrap: wrap; }
-.project-achievement { margin-top: 1.5rem; padding: 1rem; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 1rem; }
-.project-achievement form { display: grid; gap: .6rem; }
-.project-achievement input { width: 100%; min-height: 44px; font: inherit; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .5rem; }
-.project-achievement button { justify-self: start; }
+.course-certificate, .project-achievement {
+  margin-top: 1.35rem;
+  padding: clamp(1rem, 3vw, 1.4rem);
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+}
+.course-certificate { border-block-start: 3px solid var(--purple); }
+.course-certificate > h2 { display: flex; align-items: center; gap: .6rem; margin: 0 0 .85rem; }
+.course-certificate > h2 svg { flex: none; color: var(--purple); }
+.course-certificate strong { overflow-wrap: anywhere; }
+.course-certificate > form, .project-achievement form { display: grid; gap: .6rem; }
+.course-certificate label, .project-achievement label { font-size: .95rem; font-weight: 700; }
+.course-certificate p, .project-achievement p { font-size: .93rem; }
+.course-certificate form p, .project-achievement form p { margin: 0; }
+.course-certificate input, .project-achievement input {
+  width: 100%;
+  min-height: 44px;
+  padding: .65rem .75rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+}
+.course-certificate :is(button, a, input):focus-visible,
+.project-achievement :is(summary, button, a, input):focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+.certificate-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem 1rem; }
+.certificate-actions :is(button, a) { min-height: 44px; }
+.certificate-actions a { display: inline-flex; align-items: center; }
+.certificate-actions .primary { text-decoration: none; }
+.project-achievement summary { min-height: 44px; padding-block: .55rem; font-weight: 750; cursor: pointer; }
+.project-achievement summary span { margin-inline-start: .45rem; color: var(--muted); font-size: .85rem; font-weight: 500; }
 
 .detail aside.course-sidebar {
   display: grid;
@@ -123,7 +155,7 @@
 .python-materials h3 { font-weight: 750; }
 .python-materials a { margin-right: 1rem; }
 
-.certificate-share { border-top: 1px solid var(--line); padding-top: .85rem; }
+.certificate-share { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .85rem; }
 .certificate-share h2 { font-size: 1rem; font-weight: 750; margin: 0 0 .4rem; }
 .certificate-share p, .certificate-share label { font-size: .875rem; color: var(--muted); }
 .certificate-share input { width: 100%; min-height: 44px; padding: .5rem; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: .45rem; }

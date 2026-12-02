@@ -5,20 +5,21 @@ import { glyph, lessonCount, money } from '../presentation';
 import { lessonTime, levelGuides, courseGuide, practiceTime } from '../features/coursePractice';
 import { hasWrittenPythonCourse, lessonModules } from '../features/pythonLessons';
 import { projectTitle } from '../features/Discovery';
-import { CertificateShare } from '../features/CertificateShare';
+import { CourseCertificate } from '../features/CourseCertificate';
 import { ProjectAchievement } from '../features/ProjectAchievement';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 
 const StudyProgress = lazy(() => import('../features/StudyProgress').then(module => ({ default: module.StudyProgress })));
 
-export function InfoPage({type,back}:{type:'about'|'help';back:()=>void}){const about=type==='about',cards=about?[['Cursos práticos','Conteúdo organizado em aulas e avaliações para acompanhar seu aprendizado.'],['Para aprender e ensinar','A plataforma demonstra áreas para alunos, professores e administração.'],['Protótipo acadêmico','A matrícula paga usa pagamentos simulados. O player e as notificações também são demonstrativos.']]:[['Como começo um curso?','Abra um curso no catálogo, faça login ou crie sua conta e solicite a matrícula.'],['Como concluo as aulas?','Entre em “meus cursos”, abra a aula e marque-a como concluída. O progresso é atualizado pela plataforma.'],['Como obtenho o certificado?','Depois de concluir todas as aulas de um curso, abra os detalhes e use “emitir certificado”. A página permite imprimir ou salvar como PDF.'],['Como funciona o pagamento de teste?','Escolha Pix, crédito ou débito, simule a aprovação e baixe o comprovante em PDF em Meus cursos. Nenhuma cobrança é feita.']];return <main className="dash info-page"><button className="back" onClick={back}>← voltar ao catálogo</button><small className="eyebrow">{about?'sobre a LearnPlay':'central de ajuda'}</small><h1>{about?<>Aprender <em>abre caminhos.</em></>:<>Como podemos <em>ajudar?</em></>}</h1><p>{about?'Uma demonstração de plataforma de cursos online, com catálogo, matrícula, acompanhamento de aulas e avaliações.':'Respostas sobre os fluxos disponíveis e os limites desta demonstração.'}</p><div className="info-grid">{cards.map(([title,body])=><article className="info-card" key={title}><span>✦</span><h2>{title}</h2><p>{body}</p></article>)}</div><button className="primary" onClick={back}>explorar cursos　→</button></main>}
+export function InfoPage({type,back}:{type:'about'|'help';back:()=>void}){const about=type==='about',cards=about?[['Cursos práticos','Conteúdo organizado em aulas e avaliações para acompanhar seu aprendizado.'],['Para aprender e ensinar','A plataforma demonstra áreas para alunos, professores e administração.'],['Protótipo acadêmico','A matrícula paga usa pagamentos simulados. O player e as notificações também são demonstrativos.']]:[['Como começo um curso?','Abra um curso no catálogo, faça login ou crie sua conta e solicite a matrícula.'],['Como concluo as aulas?','Entre em “meus cursos”, abra a aula e marque-a como concluída. O progresso é atualizado pela plataforma.'],['Como obtenho o certificado?','Depois de concluir todas as aulas de um curso, confirme seu nome completo nos detalhes do curso e emita o certificado. Depois você pode imprimir ou salvar como PDF.'],['Como funciona o pagamento de teste?','Escolha Pix, crédito ou débito, simule a aprovação e baixe o comprovante em PDF em Meus cursos. Nenhuma cobrança é feita.']];return <main className="dash info-page"><button className="back" onClick={back}>← voltar ao catálogo</button><small className="eyebrow">{about?'sobre a LearnPlay':'central de ajuda'}</small><h1>{about?<>Aprender <em>abre caminhos.</em></>:<>Como podemos <em>ajudar?</em></>}</h1><p>{about?'Uma demonstração de plataforma de cursos online, com catálogo, matrícula, acompanhamento de aulas e avaliações.':'Respostas sobre os fluxos disponíveis e os limites desta demonstração.'}</p><div className="info-grid">{cards.map(([title,body])=><article className="info-card" key={title}><span>✦</span><h2>{title}</h2><p>{body}</p></article>)}</div><button className="primary" onClick={back}>explorar cursos　→</button></main>}
 type DetailProps = {
   c: C; user: U | null; enrollment?: E; back: () => void;
   join: () => void; learn: () => void; login: () => void; start: () => void; saveProject: (url: string) => Promise<string>;
+  saveCertificateName: (name: string) => Promise<string>;
   updateCertificate: (method: 'PUT' | 'DELETE') => Promise<string | null>; selectedLesson?: string;
 };
 
-export function Detail({ c, user, enrollment, back, join, learn, login, start, saveProject, updateCertificate, selectedLesson }: DetailProps) {
+export function Detail({ c, user, enrollment, back, join, learn, login, start, saveProject, saveCertificateName, updateCertificate, selectedLesson }: DetailProps) {
   const lessons = c.lessons ?? [];
   const highlightedLesson = useRef<HTMLLIElement>(null);
   const selectedIndex = selectedLesson ? lessons.findIndex(lesson => lesson.title === selectedLesson) : -1;
@@ -31,6 +32,7 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
   const completed = new Set(c.completed_lesson_ids);
   const delivery = projectTitle(c);
   const finished = active && lessons.length > 0 && lessons.every(lesson => completed.has(lesson.id));
+  const certificateAvailable = finished || (active && Boolean(c.certificate_holder_name));
   return <main className="detail">
     <button className="back" onClick={back}><ArrowLeft size={14}/> Voltar</button>
     <div className="detailgrid"><section>
@@ -66,6 +68,9 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
           })}
         </ol>
       </div>)}
+      {certificateAvailable && user?.role === 'student' && <CourseCertificate courseId={c.id} accountName={user.name}
+        issuedName={c.certificate_holder_name} verificationUrl={c.certificate_verification_url}
+        save={saveCertificateName} share={updateCertificate}/>}
       {finished && delivery && <ProjectAchievement title={delivery} saved={c.project_url} save={saveProject}/>}
     </section><aside className="course-sidebar" aria-label="Matrícula e informações do curso">
       <div className={`thumb ${c.cover_color}`} aria-hidden="true">{glyph(c.cover_color)}</div><b className="price">{money(c.price)}</b>
@@ -82,8 +87,6 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
           <li>Certificado imprimível após a conclusão</li>
         </ul>
       </section>
-      {finished && <a className="primary wide certificate-link" href={`/api/v1/me/certificates/${c.id}`} target="_blank" rel="noreferrer">Emitir certificado</a>}
-      {finished && <CertificateShare initialUrl={c.certificate_verification_url} update={updateCertificate}/>}
       <dl className="course-instructor">
         <dt>{c.instructor_is_demo ? 'Docente demonstrativo' : 'Instrutor'}</dt>
         <dd>{c.instructor}</dd>
@@ -128,7 +131,7 @@ export function Mine({ items, open, detail, explore, payment }: MineProps) {
                   {lesson ? `${action}: ${lesson.title}` : `${action} curso`}
                 </button>
               : <p>Aguardando a publicação da primeira aula.</p>}
-            {progress === 100 && <button className="back first-lesson-action" onClick={() => detail(course.id)}>Ver conclusão</button>}
+            {(progress === 100 || item.certificate_available) && <button className="back first-lesson-action" onClick={() => detail(course.id)}>Ver conclusão</button>}
             {item.receipt_url && <a className="payment-receipt-link" href={item.receipt_url}>Baixar comprovante em PDF</a>}
           </div>
         </article>;

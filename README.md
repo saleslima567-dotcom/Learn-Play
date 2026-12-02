@@ -44,8 +44,8 @@ A opção aparece após configurar o remetente e o envio no Render. As contas in
 
 - **Meus cursos** mostra a última aula acessada, o percentual de conclusão e um gráfico de progresso das matrículas ativas. O aluno pode retomar o curso ou revisar aulas concluídas.
 - **Python do zero ao primeiro projeto** traz aulas escritas organizadas em módulos, exercícios com feedback, um resumo para baixar e o código do projeto de lista de tarefas (`tarefas.py`).
-- **Avaliações** têm limite de tentativas e correção na API. Nos cursos com projeto, o aluno que conclui as aulas pode registrar em caráter privado o link da sua entrega.
-- **Certificados** podem ser emitidos após concluir todas as aulas. Em **Meus cursos**, selecione **Ver conclusão** e clique em **Emitir certificado**. O aluno também pode gerar um link público de verificação e revogar o compartilhamento.
+- **Avaliações** têm limite de tentativas e correção na API. Nos cursos com projeto, o aluno que conclui as aulas pode guardar um link privado na seção **Meu projeto** e reabrir o trabalho depois. Esse registro é opcional.
+- **Certificados** podem ser emitidos após concluir todas as aulas. Em **Meus cursos**, selecione **Ver conclusão**, confirme o nome completo e clique em **Emitir certificado**. A página permite corrigir o nome, imprimir ou salvar em PDF e gerar ou desativar um link público de verificação.
 - **Interface** responsiva, com temas claro e escuro, foco visível e respeito à preferência por movimento reduzido.
 
 ### Matrícula e pagamento simulado

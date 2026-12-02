@@ -520,8 +520,8 @@ paths:
   /me/certificates/{courseId}:
     get:
       tags: [Progress]
-      summary: Emitir certificado imprimível do curso concluído
-      description: Requer matrícula ativa e conclusão de todas as aulas publicadas.
+      summary: Abrir o certificado imprimível do aluno
+      description: Requer matrícula ativa e certificado emitido.
       security: [{ SessionCookie: [] }]
       parameters:
         - $ref: '#/components/parameters/CourseId'
@@ -534,11 +534,38 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: Curso ainda não concluído
+        '409': { $ref: '#/components/responses/Conflict' }
+    put:
+      tags: [Progress]
+      summary: Emitir o certificado ou corrigir o nome registrado nele
+      description: A primeira emissão requer a conclusão de todas as aulas publicadas, salvo quando já existe um certificado compartilhado.
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [holder_name]
+              properties:
+                holder_name: { type: string, minLength: 2, maxLength: 100 }
+      responses:
+        '200':
+          description: Nome confirmado no certificado
           content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
+            application/json:
+              schema:
+                type: object
+                required: [holder_name]
+                properties:
+                  holder_name: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
   /courses/{courseId}/lessons:
     get:
       tags: [Catalog]
@@ -883,6 +910,10 @@ components:
         cover_color: { type: string }
         duration_minutes: { type: integer, minimum: 0 }
         lesson_count: { type: integer, minimum: 0 }
+        certificate_holder_name:
+          type: string
+          nullable: true
+          description: Nome usado no certificado, disponível na ficha privada do aluno.
         certificate_verification_url:
           type: string
           format: uri-reference
@@ -913,6 +944,9 @@ components:
         course_id: { type: string, format: uuid }
         status: { type: string, enum: [pending_payment, active, payment_failed, expired, cancelled] }
         created_at: { type: string, format: date-time }
+        certificate_available:
+          type: boolean
+          description: A matrícula tem um certificado emitido ou já compartilhado.
         resume_lesson:
           type: object
           nullable: true
