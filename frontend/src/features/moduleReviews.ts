@@ -106,7 +106,7 @@ const reviews = new Map<string, { objective: string; questions: Question[] }>([
         ['Mostrar as três telas na ordem e perguntar qual delas ficou mais clara.',
           'Pedir envio com e-mail incompleto e observar se a pessoa encontra a orientação, corrige e reconhece a confirmação.',
           'Pedir um e-mail válido e perguntar se a confirmação parece convincente.'], 1,
-        'O terceiro roteiro testa a transição entre erro, correção e sucesso usando uma tarefa observável.'),
+        'Ao começar com um e-mail incompleto, você observa se a pessoa localiza a orientação, corrige o campo e reconhece a confirmação.'),
     ],
   }],
   ['Fundamentos de Git', {
