@@ -29,7 +29,7 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
   const guide = courseGuide(c);
   const writtenCount = lessons.filter(lesson => writtenLessonFor(c, lesson.title)).length;
   const modules = lessonModules(c);
-  const hasModuleReview = modules.some(module => reviewForModule(module.title, module.lessons));
+  const reviewQuestions = modules.reduce((total, module) => total + (reviewForModule(module.title, module.lessons)?.questions.length ?? 0), 0);
   const practiceMinutes = practiceTime(c);
   const active = enrollment?.status === 'active' || c.enrollment_status === 'active';
   const completed = new Set(c.completed_lesson_ids);
@@ -88,8 +88,8 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
           <li>{lessonCount(c.lesson_count)}{writtenCount > 0 && writtenCount === c.lesson_count
             ? (writtenCount === 1 ? ' escrita' : ' escritas')
             : writtenCount > 0 ? ` · ${lessonCount(writtenCount)} com explicação e prática` : ''}</li>
-          {hasModuleReview && <li>Revisões por módulo com correção comentada</li>}
-          {c.assessment && (!hasModuleReview || !isGenericSeedAssessment(c.assessment)) && <li>Avaliação de conhecimentos</li>}
+          {reviewQuestions > 0 && <li>{reviewQuestions} {reviewQuestions === 1 ? 'questão' : 'questões'} com correção comentada</li>}
+          {c.assessment && (reviewQuestions === 0 || !isGenericSeedAssessment(c.assessment)) && <li>Avaliação de conhecimentos</li>}
           <li>Certificado imprimível após a conclusão</li>
         </ul>
       </section>
