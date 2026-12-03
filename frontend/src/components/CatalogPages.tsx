@@ -4,6 +4,7 @@ import type { C, E, U } from '../model';
 import { glyph, lessonCount, money } from '../presentation';
 import { lessonTime, levelGuides, courseGuide, practiceTime } from '../features/coursePractice';
 import { lessonModules, writtenLessonFor } from '../features/writtenLessons';
+import { isGenericSeedAssessment, reviewForModule } from '../features/moduleReviews';
 import { projectTitle } from '../features/Discovery';
 import { CourseCertificate } from '../features/CourseCertificate';
 import { ProjectAchievement } from '../features/ProjectAchievement';
@@ -27,6 +28,8 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
   }, [c.id, selectedIndex]);
   const guide = courseGuide(c);
   const writtenCount = lessons.filter(lesson => writtenLessonFor(c, lesson.title)).length;
+  const modules = lessonModules(c);
+  const hasModuleReview = modules.some(module => reviewForModule(module.title, module.lessons));
   const practiceMinutes = practiceTime(c);
   const active = enrollment?.status === 'active' || c.enrollment_status === 'active';
   const completed = new Set(c.completed_lesson_ids);
@@ -55,7 +58,7 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
         </details>
       </section>}
       <h2>Aulas do curso</h2>
-      {lessonModules(c).map(module => <div className="course-module" key={module.title}>
+      {modules.map(module => <div className="course-module" key={module.title}>
         <h3>{module.title}</h3>
         <ol className="course-outline">
           {module.lessons.map(lesson => {
@@ -85,7 +88,8 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
           <li>{lessonCount(c.lesson_count)}{writtenCount > 0 && writtenCount === c.lesson_count
             ? (writtenCount === 1 ? ' escrita' : ' escritas')
             : writtenCount > 0 ? ` · ${lessonCount(writtenCount)} com explicação e prática` : ''}</li>
-          {c.assessment && <li>Avaliação de conhecimentos</li>}
+          {hasModuleReview && <li>Revisões por módulo com correção comentada</li>}
+          {c.assessment && (!hasModuleReview || !isGenericSeedAssessment(c.assessment)) && <li>Avaliação de conhecimentos</li>}
           <li>Certificado imprimível após a conclusão</li>
         </ul>
       </section>

@@ -8,6 +8,9 @@ import { CourseExplorer } from './features/CourseExplorer';
 import { Discovery, readDiscoveryPage } from './features/Discovery';
 import { hasWrittenPythonCourse } from './features/pythonLessons';
 import { lessonModules, writtenLessonFor } from './features/writtenLessons';
+import { ModuleReview, initialReviewState } from './features/ModuleReview';
+import type { ReviewState } from './features/ModuleReview';
+import { isGenericSeedAssessment, reviewForModule } from './features/moduleReviews';
 import { PythonMaterials, PythonPractice } from './features/PythonPractice';
 import type { PracticeAnswers } from './features/PythonPractice';
 import { courseGuide } from './features/coursePractice';
@@ -299,12 +302,20 @@ type LearnProps = {
   quiz: (assessment: A, answers: Record<string, number>) => Promise<AssessmentResult>;
 };
 
+type LearnActivity = 'quiz' | 'practice' | { module: string };
+
 function Learn({ course, remember, back, done, quiz }: LearnProps) {
   const lessons = course.lessons ?? [];
-  const assessment = course.assessment;
+  const modules = lessonModules(course).map(module => ({
+    ...module, review: reviewForModule(module.title, module.lessons),
+  }));
+  const assessment = course.assessment && !(modules.some(module => module.review) && isGenericSeedAssessment(course.assessment))
+    ? course.assessment : undefined;
   const [selectedId, selectLesson] = useState(() => course.resume_lesson_id ?? lessons.find(lesson => !lesson.completed)?.id);
-  const [activity, setActivity] = useState<'quiz' | 'practice'>();
-  const [reviewing, setReviewing] = useState<'quiz' | 'practice'>();
+  const [activity, setActivity] = useState<LearnActivity>();
+  const [reviewing, setReviewing] = useState<LearnActivity>();
+  const [moduleStates, setModuleStates] = useState<Record<string, ReviewState>>({});
+  const activeModule = typeof activity === 'object' ? modules.find(module => module.title === activity.module) : undefined;
   const [practiceAnswers, setPracticeAnswers] = useState<PracticeAnswers>({});
   const [checked, setChecked] = useState<PracticeAnswers>({});
   const showQuiz = activity === 'quiz';
@@ -325,7 +336,7 @@ function Learn({ course, remember, back, done, quiz }: LearnProps) {
     heading?.scrollIntoView({ block: 'start', behavior: 'instant' });
     heading?.focus({ preventScroll: true });
   });
-  function openActivity(next: 'quiz' | 'practice') {
+  function openActivity(next: LearnActivity) {
     setActivity(next);
     focusHeading();
   }
@@ -335,7 +346,7 @@ function Learn({ course, remember, back, done, quiz }: LearnProps) {
     setActivity(undefined);
     focusHeading();
   }
-  function reviewLesson(lesson: L, from: 'quiz' | 'practice') {
+  function reviewLesson(lesson: L, from: LearnActivity) {
     selectLesson(lesson.id);
     setReviewing(from);
     setActivity(undefined);
@@ -356,7 +367,7 @@ function Learn({ course, remember, back, done, quiz }: LearnProps) {
       <h1>{course.title}</h1>
     </div>
     <div className="learnlayout"><aside aria-label="Conteúdo do curso"><b aria-hidden="true">CONTEÚDO DO CURSO</b>
-      {lessonModules(course).map(module => <div className="lesson-module" key={module.title}>
+      {modules.map(module => <div className="lesson-module" key={module.title}>
         <div className="lesson-module-heading">
           <h3>{module.title}</h3>
           <small>{module.lessons.filter(lesson => lesson.completed).length} de {module.lessons.length} {module.lessons.length === 1 ? 'concluída' : 'concluídas'}</small>
@@ -366,11 +377,21 @@ function Learn({ course, remember, back, done, quiz }: LearnProps) {
           key={lesson.id} onClick={() => openLesson(lesson)}>
           {lesson.completed ? '✓' : String(lessons.indexOf(lesson) + 1).padStart(2, '0')}　{lesson.title}
         </button>)}
+        {module.review && <button type="button" className={activeModule?.title === module.title ? 'module-review-link chosen' : 'module-review-link'}
+          aria-label={`Revisar módulo ${module.title}`} aria-current={activeModule?.title === module.title ? 'step' : undefined}
+          onClick={() => openActivity({ module: module.title })}>Revisar módulo</button>}
       </div>)}
       {hasWrittenPythonCourse(course) && <button onClick={() => openActivity('practice')}>Praticar Python</button>}
       {assessment && <button onClick={() => openActivity('quiz')}>◎　{assessment.title}</button>}
     </aside><section>
-      {activity === 'practice' ? <PythonPractice answers={practiceAnswers} checked={checked}
+      {activeModule?.review ? <ModuleReview key={activeModule.title} title={activeModule.title} review={activeModule.review}
+        state={moduleStates[activeModule.title] ?? initialReviewState}
+        change={value => setModuleStates(current => ({ ...current, [activeModule.title]: value }))}
+        revisit={title => {
+          const lesson = activeModule.lessons.find(item => item.title === title);
+          if (lesson) reviewLesson(lesson, { module: activeModule.title });
+        }}
+        focusHeading={focusHeading}/> : activity === 'practice' ? <PythonPractice answers={practiceAnswers} checked={checked}
         choose={(id, option) => {
           setPracticeAnswers(current => ({ ...current, [id]: option }));
           setChecked(current => {
@@ -387,15 +408,12 @@ function Learn({ course, remember, back, done, quiz }: LearnProps) {
         <h2 id="lesson-content-title" tabIndex={-1}>{assessment.title}</h2>
         {result && <p role="status">Nota: {result.score}%. {result.passed ? 'Avaliação aprovada.' : 'Revise suas respostas.'} Tentativas restantes: {result.attempts_remaining}.</p>}
         {assessment.questions.map((question, index) => {
-          const needsReview = result?.incorrect_question_ids.includes(question.id);
-          const related = question.prompt === 'Qual é uma boa forma de consolidar o aprendizado?' ? lessons.at(-1) : lessons[0];
+          const answerWasWrong = result?.incorrect_question_ids.includes(question.id);
           return <fieldset key={question.id}><legend>{index + 1}. {question.prompt}</legend>
             {question.options.map((option, position) => <label key={position}><input type="radio"
               name={question.id} checked={answers[question.id] === position} disabled={submitting || result?.attempts_remaining === 0}
               onChange={() => setAnswers({...answers, [question.id]: position})}/>{option}</label>)}
-            {needsReview && related && <button type="button" className="discovery-link" onClick={() => {
-              reviewLesson(related, 'quiz');
-            }}>Revisar aula: {related.title}</button>}
+            {answerWasWrong && <p>Resposta incorreta.</p>}
           </fieldset>;
         })}
         {quizError && <p role="alert">{quizError}</p>}
@@ -403,7 +421,7 @@ function Learn({ course, remember, back, done, quiz }: LearnProps) {
           || Object.keys(answers).length !== assessment.questions.length}>{submitting ? 'Enviando…' : 'Enviar respostas'}</button>
       </form> : selected && <>
         {reviewing && <button className="discovery-link" onClick={() => openActivity(reviewing)}>
-          {reviewing === 'practice' ? 'Voltar à prática' : 'Voltar à avaliação'}</button>}
+          {typeof reviewing === 'object' ? 'Voltar à revisão' : reviewing === 'practice' ? 'Voltar à prática' : 'Voltar à avaliação'}</button>}
         <small className="eyebrow">Aula {String(selectedIndex + 1).padStart(2, '0')}</small>
         <h2 id="lesson-content-title" tabIndex={-1}>{selected.title}</h2>
         <div className="written-lesson">
