@@ -1,6 +1,8 @@
 """Transport for LearnPlay account emails via the Brevo transactional API."""
 from html import escape
 import json
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -28,6 +30,7 @@ def send_reset_email(key, sender, recipient, link, expires_minutes):
         key, sender, recipient, link, expires_minutes,
         'Redefina sua senha no LearnPlay', 'Redefinir minha senha',
         'Recebemos uma solicitação para redefinir sua senha no LearnPlay.',
+        retry_transient=True,
     )
 
 
@@ -39,7 +42,7 @@ def send_registration_email(key, sender, recipient, link, expires_minutes):
     )
 
 
-def send_account_email(key, sender, recipient, link, expires_minutes, subject, action, intro):
+def send_account_email(key, sender, recipient, link, expires_minutes, subject, action, intro, retry_transient=False):
     expiration = (
         f'O link expira em {expires_minutes} minutos e pode ser usado uma vez. '
         'Se você não fez essa solicitação, ignore esta mensagem.'
@@ -58,6 +61,21 @@ def send_account_email(key, sender, recipient, link, expires_minutes, subject, a
     request = Request('https://api.brevo.com/v3/smtp/email', data=json.dumps(payload).encode(),
                       headers={'api-key': key, 'Content-Type': 'application/json',
                                'Accept': 'application/json'}, method='POST')
-    with build_opener(NoRedirect).open(request, timeout=5) as response:
-        if response.status != 201:
-            raise OSError('Brevo did not accept the email')
+    opener = build_opener(NoRedirect)
+
+    def deliver():
+        with opener.open(request, timeout=5) as response:
+            if response.status != 201:
+                raise OSError('Brevo did not accept the email')
+
+    try:
+        deliver()
+        return
+    except HTTPError as error:
+        if not retry_transient or error.code not in (500, 502, 503, 504):
+            raise
+    except (URLError, TimeoutError):
+        if not retry_transient:
+            raise
+    sleep(0.5)
+    deliver()

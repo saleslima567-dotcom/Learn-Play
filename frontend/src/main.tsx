@@ -8,8 +8,8 @@ import { CourseExplorer } from './features/CourseExplorer';
 import { Discovery, readDiscoveryPage } from './features/Discovery';
 import { hasWrittenPythonCourse } from './features/pythonLessons';
 import { lessonModules, writtenLessonFor } from './features/writtenLessons';
-import { ModuleReview, checkedAnswers, readReviewStates } from './features/ModuleReview';
-import type { ReviewState } from './features/ModuleReview';
+import { ModuleReview, checkedAnswers, changedReviewStorage, readReviewStates, saveReviewAnswer } from './features/ModuleReview';
+import type { ReviewAnswer } from './features/ModuleReview';
 import { isGenericSeedAssessment, reviewForModule } from './features/moduleReviews';
 import { FormStatesDemo, ModuleWorkshop } from './features/ClassroomPractice';
 import { lessonGuides, moduleWorkshops } from './features/lessonWorkshops';
@@ -22,6 +22,7 @@ import { Toaster, toast } from 'sonner';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import'./index.css';import'./features/learning-experience.css';import'./style.css';import'./design-refresh.css';import'./motion.css';
 import './features/trails.css';
+const TeacherCourseEditor = lazy(() => import('./features/TeacherCourseEditor').then(module => ({ default: module.TeacherCourseEditor })));
 const Auth = lazy(() => import('./features/Auth'));
 const ConfirmEmail = lazy(() => import('./features/ConfirmEmail'));
 const ResetPassword = lazy(() => import('./features/ResetPassword'));
@@ -96,7 +97,19 @@ useEffect(() => {
   window.addEventListener('popstate', restore);
   return () => window.removeEventListener('popstate', restore);
 }, []);
-const courseQuery=useQuery({queryKey:['catalog','courses',user?.id??'public'],queryFn:async()=> (await api<{items:C[]}>('/api/v1/courses')).items});const courses=courseQuery.data??[];
+const courseQuery = useQuery({ queryKey: ['catalog','courses',user?.id??'public'], queryFn: async ({signal}) => {
+  const catalog = new Map<string, C>();
+  let cursor: string | null = null;
+  do {
+    const params = new URLSearchParams({limit: '50'});
+    if (cursor) params.set('cursor', cursor);
+    const page: {items: C[]; next_cursor: string | null} = await api(`/api/v1/courses?${params}`, {signal});
+    for (const item of page.items) catalog.set(item.id, item);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return [...catalog.values()];
+} });
+const courses = courseQuery.data ?? [];
 const favoritesOptions = {
   queryKey: ['favorites', user?.id] as const,
   queryFn: async ({signal}: {signal: AbortSignal}) =>
@@ -255,7 +268,7 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
 </nav><div className="headright"><button className="icon theme-toggle" onClick={()=>STheme(theme==='dark'?'light':'dark')} title={theme==='dark'?'Ativar tema claro':'Ativar tema escuro'} aria-label={theme==='dark'?'Ativar tema claro':'Ativar tema escuro'}>{theme==='dark'?<Sun size={16}/>:<Moon size={16}/>}</button><button className="searchicon" aria-label="Buscar cursos" onClick={()=>{SActive(null);SV('home');requestAnimationFrame(()=>document.getElementById('search')?.focus())}}><Search size={18}/></button>{user?<><span className="hello">{user.name.split(' ')[0]}</span><button className="icon" onClick={()=>void logout()} title="sair"><LogOut size={16}/></button></>:<><button className="plain" onClick={()=>SM('login')}>entrar</button><button className="primary tiny" onClick={()=>SM('register')}>criar conta <ArrowRight size={14}/></button></>}</div><button className="hamb" ref={menuToggle} type="button" aria-label={drawer?'Fechar menu':'Abrir menu'} aria-expanded={drawer} aria-controls="primary-navigation" onClick={()=>SD(!drawer)}>☰</button></header><Toaster theme={theme} position="top-right" closeButton visibleToasts={3} duration={4500} toastOptions={{className:'learnplay-toast'}} />
 <motion.div className="page-transition" key={`${course?.id??'none'}:${view}`} initial={reduceMotion?false:{opacity:0,y:10}} animate={{opacity:1,y:0}} transition={{duration:reduceMotion?0:0.28,ease:'easeOut'}}>{loading?<div className="loading" role="status" aria-live="polite">carregando LearnPlay...</div>:course&&view==='learn'&&user?<Learn key={user.id} course={course} userId={user.id} remember={rememberLesson} back={()=>{SActive(null);SV('mine')}} done={async l=>{try{await api(`/api/v1/lessons/${l.id}/completion`,{method:'PUT'});await learn(course);await refresh();note('aula concluída. progresso atualizado.')}catch(e){note((e as Error).message)}}} quiz={(assessment, answers) => api<AssessmentResult>(
   `/api/v1/courses/${course.id}/assessments/${assessment.id}/attempts`,
-  { method: 'POST', body: JSON.stringify({ answers }) },
+  { method: 'POST', body: JSON.stringify({ answers, revision: assessment.revision }) },
 )}/>:course?<Detail c={course} selectedLesson={selectedLesson} user={user} enrollment={enrollments.find(e=>e.course_id===course.id)} back={()=>SActive(null)} join={()=>void join(course)} learn={()=>void learn(course)} login={()=>SM('login')} start={()=>startCourse(course)}
   saveCertificateName={async name => (await api<{holder_name:string}>(`/api/v1/me/certificates/${course.id}`, {
     method: 'PUT', body: JSON.stringify({holder_name: name}),
@@ -322,6 +335,13 @@ function Learn({ course, userId, remember, back, done, quiz }: LearnProps) {
   const [showLessonList, setShowLessonList] = useState(false);
   const storageKey = `learnplay:module-review:v2:${userId}:${course.id}`;
   const [moduleStates, setModuleStates] = useState(() => readReviewStates(storageKey));
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (changedReviewStorage(storageKey, event)) setModuleStates(readReviewStates(storageKey));
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [storageKey]);
   const moduleActivity = typeof activity === 'object' ? activity : undefined;
   const activeModule = modules.find(module => module.title === moduleActivity?.module);
   const [practiceAnswers, setPracticeAnswers] = useState<PracticeAnswers>({});
@@ -366,10 +386,15 @@ function Learn({ course, userId, remember, back, done, quiz }: LearnProps) {
     setActivity(undefined);
     focusHeading();
   }
-  function changeReview(title: string, state: ReviewState) {
-    const next = { ...moduleStates, [title]: state };
-    setModuleStates(next);
-    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* Browser storage is optional. */ }
+  function changeReview(title: string, index: number, answer: ReviewAnswer) {
+    try { saveReviewAnswer(storageKey, title, index, answer); } catch { /* Keep the in-memory answer. */ }
+    setModuleStates(current => ({ ...current, [title]: { ...current[title], [index]: answer } }));
+  }
+  function resetReview(title: string, questionCount: number) {
+    try {
+      for (let index = 0; index < questionCount; index += 1) saveReviewAnswer(storageKey, title, index, null);
+    } catch { /* Clear the in-memory answers even without storage. */ }
+    setModuleStates(current => ({ ...current, [title]: {} }));
   }
   async function submitQuiz(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -444,7 +469,8 @@ function Learn({ course, userId, remember, back, done, quiz }: LearnProps) {
         storageKey={storageKey} back={() => openActivity('activities')}/> : activeModule?.review ?
         <ModuleReview key={activeModule.title} title={activeModule.title} review={activeModule.review}
         state={moduleStates[activeModule.title] ?? {}}
-        change={value => changeReview(activeModule.title, value)}
+        change={(index, answer) => changeReview(activeModule.title, index, answer)}
+        reset={() => resetReview(activeModule.title, activeModule.review?.questions.length ?? 0)}
         revisit={title => {
           const lesson = activeModule.lessons.find(item => item.title === title);
           if (lesson) reviewLesson(lesson, { module: activeModule.title, view: 'review' });
@@ -527,7 +553,86 @@ function Learn({ course, userId, remember, back, done, quiz }: LearnProps) {
   </main>;
 }
 
-function Teacher({note}:{note:(s:string)=>void}){const queryClient=useQueryClient();const[items,SI]=useState<C[]>([]),[f,SF]=useState({title:'',description:'',category:'Programação',level:'Iniciante',price:'0'});useEffect(()=>{void api<{items:C[]}>('/api/v1/instructor/courses').then(x=>SI(x.items)).catch(e=>note(e.message))},[]);async function create(e:React.FormEvent){e.preventDefault();try{const r=await api<{course:C}>('/api/v1/instructor/courses',{method:'POST',body:JSON.stringify({...f,price:Number(f.price)})});SI([r.course,...items]);SF({...f,title:'',description:''});note('rascunho criado. inclua e publique ao menos uma aula para publicar o curso.')}catch(x){note((x as Error).message)}}async function addLesson(c:C){const title=prompt('Título da nova aula');if(!title)return;try{await api(`/api/v1/instructor/courses/${c.id}/lessons`,{method:'POST',body:JSON.stringify({title,description:'Aula criada pelo professor',duration_seconds:600,status:'published'})});note('aula adicionada e publicada.');SI((await api<{items:C[]}>('/api/v1/instructor/courses')).items)}catch(x){note((x as Error).message)}}async function saveQuiz(c:C){try{await api(`/api/v1/instructor/courses/${c.id}/assessment`,{method:'PUT',body:JSON.stringify({title:'Avaliação do curso',passing_score:70,max_attempts:3,questions:[{prompt:'Qual a melhor maneira de consolidar o conteúdo?',options:['Praticar em um projeto','Pular as aulas'],correct_option:0}]})});note('avaliação demonstrativa configurada.')}catch(x){note((x as Error).message)}}async function publish(c:C){try{await api(`/api/v1/instructor/courses/${c.id}`,{method:'PATCH',body:JSON.stringify({status:'published'})});note('curso publicado no catálogo.');await queryClient.invalidateQueries({queryKey:['catalog','courses']});SI((await api<{items:C[]}>('/api/v1/instructor/courses')).items)}catch(x){note((x as Error).message)}}return <main className="dash"><small className="eyebrow">painel do professor</small><h1>compartilhe o que <em>você sabe.</em></h1><div className="panels"><form className="panel" onSubmit={create}><h2>novo curso</h2><label>título<input required minLength={4} maxLength={140} value={f.title} onChange={e=>SF({...f,title:e.target.value})}/></label><label>descrição<textarea required maxLength={20000} value={f.description} onChange={e=>SF({...f,description:e.target.value})}/></label><label>categoria<select value={f.category} onChange={e=>SF({...f,category:e.target.value})}>{cats.slice(1).map(x=><option key={x}>{x}</option>)}</select></label><label>nível<select value={f.level} onChange={e=>SF({...f,level:e.target.value})}>{['Iniciante','Intermediário','Avançado','Todos os níveis'].map(x=><option key={x}>{x}</option>)}</select></label><label>preço em reais<input type="number" min="0" max="99999999.99" step=".01" value={f.price} onChange={e=>SF({...f,price:e.target.value})}/></label><button className="primary wide">criar rascunho →</button></form><section className="panel"><h2>seus cursos · {items.length}</h2>{items.map(c=><div className="row" key={c.id}><b>{c.title}</b><small>{c.status} · {c.lesson_count} aulas</small><div className="rowactions"><button onClick={()=>void addLesson(c)}>+ aula</button><button onClick={()=>void saveQuiz(c)}>avaliação</button><button onClick={()=>void publish(c)}>publicar</button></div></div>)}</section></div></main>}
+function Teacher({ note }: { note: (message: string) => void }) {
+  const queryClient = useQueryClient();
+  const [selected, setSelected] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({ title: '', description: '', category: 'Programação', level: 'Iniciante', price: '0' });
+  const courses = useQuery({
+    queryKey: ['teacher-courses'],
+    queryFn: ({signal}) => api<{items: C[]}>('/api/v1/instructor/courses', {signal}),
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const items = courses.data?.items ?? [];
+  const activeCourse = items.find(course => course.id === selected);
+  const changed = () => {
+    void courses.refetch();
+    void queryClient.invalidateQueries({queryKey: ['catalog', 'courses']});
+  };
+
+  async function publish(course: C) {
+    try {
+      await api(`/api/v1/instructor/courses/${course.id}`, { method: 'PATCH', body: JSON.stringify({status: 'published'}) });
+      changed();
+      note('Curso publicado no catálogo.');
+    } catch (e) { note((e as Error).message); }
+  }
+
+  return <main className="dash">
+    <h1>Painel do professor</h1>
+    <div className="panels">
+      <form className="panel" onSubmit={async event => {
+        event.preventDefault();
+        if (saving) return;
+        setSaving(true);
+        try {
+          const result = await api<{course: C}>('/api/v1/instructor/courses', {
+            method: 'POST', body: JSON.stringify({...form, price: Number(form.price)}),
+          });
+          setSelected(result.course.id);
+          setForm(current => ({...current, title: '', description: ''}));
+          changed();
+          note('Rascunho criado. Publique pelo menos uma aula para liberar o curso.');
+        } catch (e) { note((e as Error).message); }
+        finally { setSaving(false); }
+      }}>
+        <h2>Novo curso</h2>
+        <label>Título<input required minLength={4} maxLength={140} value={form.title}
+          onChange={event => setForm({...form, title: event.target.value})}/></label>
+        <label>Descrição<textarea required maxLength={20000} value={form.description}
+          onChange={event => setForm({...form, description: event.target.value})}/></label>
+        <label>Categoria<select value={form.category} onChange={event => setForm({...form, category: event.target.value})}>
+          {cats.slice(1).map(category => <option key={category}>{category}</option>)}</select></label>
+        <label>Nível<select value={form.level} onChange={event => setForm({...form, level: event.target.value})}>
+          {['Iniciante', 'Intermediário', 'Avançado', 'Todos os níveis'].map(level => <option key={level}>{level}</option>)}</select></label>
+        <label>Preço em reais<input type="number" min="0" max="99999999.99" step=".01" value={form.price}
+          onChange={event => setForm({...form, price: event.target.value})}/></label>
+        <button className="primary" disabled={saving}>{saving ? 'Criando…' : 'Criar rascunho'}</button>
+      </form>
+      <section className="panel">
+        <h2>Seus cursos</h2>
+        {courses.isPending && <p role="status">Carregando cursos…</p>}
+        {courses.isError && <p role="alert">{courses.error.message}</p>}
+        {items.map(course => <div className="row" key={course.id}>
+          <b>{course.title}</b>
+          <small>{course.status === 'published' ? 'Publicado' : course.status === 'archived' ? 'Arquivado' : 'Rascunho'} · {course.lesson_count} aulas</small>
+          <div className="rowactions">
+            <button aria-pressed={selected === course.id} onClick={() => setSelected(course.id)}>Editar conteúdo</button>
+            {course.status !== 'published' && <button onClick={() => void publish(course)}>Publicar</button>}
+          </div>
+        </div>)}
+      </section>
+    </div>
+    {activeCourse && <section className="teacher-course-editor" aria-label={`Editar ${activeCourse.title}`}>
+      <h2>{activeCourse.title}</h2>
+      <Suspense fallback={<p role="status">Abrindo editor…</p>}>
+        <TeacherCourseEditor key={activeCourse.id} course={activeCourse} api={api} changed={changed}/>
+      </Suspense>
+    </section>}
+  </main>;
+}
+
 function Admin({note,currentUserId}:{note:(s:string)=>void;currentUserId:string}){const[items,SI]=useState<U[]>([]),[query,SQ]=useState('');async function load(){SI((await api<{items:U[]}>('/api/v1/admin/users')).items)}useEffect(()=>{void load().catch(e=>note(e.message))},[]);async function role(u:U,r:string){try{await api(`/api/v1/admin/users/${u.id}`,{method:'PATCH',body:JSON.stringify({role:r})});await load();note('perfil atualizado.')}catch(e){note((e as Error).message)}}async function toggleStatus(u:U){try{await api(`/api/v1/admin/users/${u.id}`,{method:'PATCH',body:JSON.stringify({status:u.status==='active'?'suspended':'active'})});await load();note(u.status==='active'?'acesso suspenso.':'acesso reativado.')}catch(e){note((e as Error).message)}}async function removeStudent(u:U){if(u.role!=='student')return;if(!window.confirm(`Excluir permanentemente o aluno ${u.name} (${u.email})? Matrículas, favoritos e progresso também serão apagados.`))return;try{await api(`/api/v1/admin/users/${u.id}`,{method:'DELETE'});await load();note('aluno excluído do site e do banco de dados.')}catch(e){note((e as Error).message)}}const visible=items.filter(u=>`${u.name} ${u.email} ${u.role} ${u.status}`.toLowerCase().includes(query.trim().toLowerCase()));return <main className="dash"><small className="eyebrow">área administrativa</small><h1>visão geral da <em>plataforma.</em></h1><section className="panel"><h2>usuários · {items.length}</h2><div className="admin-tools"><label className="search"><Search size={15}/><input aria-label="Buscar por nome, e-mail, perfil ou estado" value={query} onChange={e=>SQ(e.target.value)} placeholder="buscar nome, e-mail ou perfil"/></label><small>{visible.length} encontrados</small></div>{visible.length?visible.map(u=><div className="row adminrow" key={u.id}><b>{u.name}<small>{u.email} · {u.status==='active'?'ativo':'suspenso'}</small></b><div className="admin-actions"><select aria-label={`Perfil de ${u.name}`} disabled={u.id===currentUserId} value={u.role} onChange={e=>void role(u,e.target.value)}><option value="student">aluno</option><option value="instructor">professor</option><option value="admin">administrador</option></select><button className="status-action" disabled={u.id===currentUserId} onClick={()=>void toggleStatus(u)}>{u.status==='active'?'suspender':'reativar'}</button>{u.role==='student'&&<button className="delete-action" onClick={()=>void removeStudent(u)}>excluir</button>}</div></div>):<p className="empty">nenhum usuário corresponde à busca.</p>}</section></main>}
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}>{location.pathname === '/redefinir-senha'
   ? <Suspense fallback={<p role="status">Abrindo redefinição…</p>}><ResetPassword confirm={(token,password) =>

@@ -41,7 +41,7 @@ A confirmação de cadastro e a recuperação de senha usam o mesmo remetente tr
 | --- | --- |
 | **Visitante** | Explorar o catálogo, buscar cursos por título, assunto ou aula e filtrar por objetivo e nível. Ver pré-requisitos, aulas, preço e docente de cada curso. |
 | **Aluno** | Matricular-se, salvar favoritos, retomar aulas, acompanhar a conclusão, responder avaliações e emitir certificado. |
-| **Professor** | Criar rascunhos, adicionar aulas, configurar avaliações e publicar cursos. |
+| **Professor** | Criar rascunhos, escrever e editar aulas, configurar questões com alternativas e publicar cursos. |
 | **Administrador** | Consultar usuários, alterar perfis, suspender ou reativar contas e excluir contas de aluno com confirmação. |
 
 ### Aulas, prática e progresso
@@ -49,7 +49,7 @@ A confirmação de cadastro e a recuperação de senha usam o mesmo remetente tr
 - **Meus cursos** mostra a última aula acessada, o percentual de conclusão e um gráfico de progresso das matrículas ativas. O aluno pode retomar o curso ou revisar aulas concluídas.
 - **Aulas escritas em módulos** para Python, Git e GitHub, Design de interfaces e Comunicação e liderança. Cada aula do catálogo tem um objetivo, um exemplo explicado passo a passo, um erro comum e um exercício com critérios de conferência. A aula sobre componentes e estados inclui um protótipo de formulário que permite experimentar a validação e a confirmação.
 - **Python do zero ao primeiro projeto** inclui exercícios com feedback, um resumo para baixar e o código do projeto de lista de tarefas (`tarefas.py`).
-- **Atividades** reúne as revisões e práticas na sala de aula. Cada um dos oito módulos do catálogo inicial apresenta três questões na mesma página, com correção comentada, pontuação e atalhos para as aulas relacionadas. A revisão também pode ser aberta no fim da última aula do módulo. As respostas e os rascunhos ficam no navegador em uso. Avaliações configuradas por professores têm correção na API.
+- **Atividades** reúne as revisões e práticas na sala de aula. Cada um dos oito módulos do catálogo inicial apresenta três questões na mesma página, com correção comentada, pontuação e atalhos para as aulas relacionadas. A revisão também pode ser aberta no fim da última aula do módulo. As respostas ficam no navegador e são sincronizadas entre abas. As avaliações dos professores têm correção na API e um limite de tentativas por versão.
 - **Desafios práticos** fecham os módulos com um problema para resolver, critérios de conferência e uma solução comentada para comparar com o próprio trabalho.
 - Nos cursos com projeto, o aluno que conclui as aulas pode guardar um link privado na seção **Meu projeto** e reabrir o trabalho depois. Esse registro é opcional.
 - **Certificados** podem ser emitidos após concluir todas as aulas. Em **Meus cursos**, selecione **Ver conclusão**, confirme o nome completo e clique em **Emitir certificado**. O certificado usa a identidade visual do LearnPlay, mostra o código, a data de emissão e a carga horária quando registrada. O aluno pode corrigir o nome, imprimir ou salvar em PDF A4 e gerar ou desativar um link público de verificação.
@@ -59,7 +59,7 @@ A confirmação de cadastro e a recuperação de senha usam o mesmo remetente tr
 ### Matrícula e pagamento simulado
 
 1. Em cursos gratuitos, o aluno recebe acesso assim que se matricula. Em cursos pagos, a matrícula fica pendente até a confirmação da simulação.
-2. No checkout, escolha **Pix** com QR Code de teste ou **cartão de crédito ou débito**. No cartão, é possível preencher nome completo, número, validade e CVV com os dados fictícios de exemplo. O preenchimento fica no navegador.
+2. No checkout, escolha **Pix** com QR Code de teste ou **cartão de crédito ou débito**. Você pode preencher um CPF fictício em qualquer método. No cartão, é possível preencher nome completo, número, validade e CVV com os dados fictícios de exemplo. Esses campos ficam no navegador.
 3. Confira o curso, a forma escolhida e o valor no resumo. Ao confirmar, a plataforma libera as aulas e disponibiliza o **comprovante de pagamento simulado em PDF** na confirmação e em **Meus cursos**.
 
 ## Tecnologias
