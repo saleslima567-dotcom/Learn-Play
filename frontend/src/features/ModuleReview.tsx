@@ -1,31 +1,61 @@
 import type { ModuleReview as Review } from './moduleReviews';
 
-export type ReviewState = Record<number, { choice: number; checked: boolean }>;
+export type ReviewAnswer = { choice: number; checked: boolean };
+export type ReviewState = Record<number, ReviewAnswer>;
+
+const answerPrefix = (key: string) => `${key}:answer:`;
+const validIndex = (index: string) => /^[0-2]$/.test(index);
+const validAnswer = (value: unknown): value is ReviewAnswer => {
+  if (!value || typeof value !== 'object' || !('choice' in value) || !('checked' in value)) return false;
+  return typeof value.choice === 'number' && Number.isInteger(value.choice) && value.choice >= 0 && value.choice < 3
+    && typeof value.checked === 'boolean';
+};
 
 export function readReviewStates(key: string): Record<string, ReviewState> {
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? '{}');
-    return Object.fromEntries(Object.entries(saved).flatMap(([title, raw]) => {
+    const states: Record<string, ReviewState> = Object.fromEntries(Object.entries(saved ?? {}).flatMap(([title, raw]) => {
       if (!raw || typeof raw !== 'object') return [];
-      const valid = Object.entries(raw).filter(([index, value]) => /^[0-2]$/.test(index)
-        && value && Number.isInteger(value.choice) && value.choice >= 0 && value.choice < 3
-        && typeof value.checked === 'boolean');
-      return [[title, Object.fromEntries(valid)]];
+      return [[title, Object.fromEntries(Object.entries(raw).filter(([index, value]) => validIndex(index) && validAnswer(value)))]];
     }));
+    const prefix = answerPrefix(key);
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const name = localStorage.key(i);
+      if (!name?.startsWith(prefix)) continue;
+      try {
+        const [title, index] = JSON.parse(name.slice(prefix.length));
+        if (typeof title !== 'string' || !validIndex(String(index))) continue;
+        const answer = JSON.parse(localStorage.getItem(name) ?? 'null');
+        const state = { ...(Object.hasOwn(states, title) ? states[title] : {}) };
+        if (validAnswer(answer)) state[index] = answer;
+        else if (answer === null) delete state[index];
+        Object.defineProperty(states, title, { value: state, enumerable: true, configurable: true });
+      } catch { /* Ignore an invalid stored entry. */ }
+    }
+    return states;
   } catch {
     return {};
   }
+}
+
+export function saveReviewAnswer(key: string, title: string, index: number, answer: ReviewAnswer | null) {
+  localStorage.setItem(`${answerPrefix(key)}${JSON.stringify([title, index])}`, JSON.stringify(answer));
+}
+
+export function changedReviewStorage(key: string, event: StorageEvent) {
+  return event.storageArea === localStorage && (event.key === key || event.key === null || event.key.startsWith(answerPrefix(key)));
 }
 
 export function checkedAnswers(state: ReviewState | undefined) {
   return Object.values(state ?? {}).filter(answer => answer.checked).length;
 }
 
-export function ModuleReview({ title, review, state, change, revisit, back, focusHeading }: {
+export function ModuleReview({ title, review, state, change, reset, revisit, back, focusHeading }: {
   title: string;
   review: Review;
   state: ReviewState;
-  change: (value: ReviewState) => void;
+  change: (index: number, answer: ReviewAnswer) => void;
+  reset: () => void;
   revisit: (lessonTitle: string) => void;
   back: () => void;
   focusHeading: () => void;
@@ -56,7 +86,7 @@ export function ModuleReview({ title, review, state, change, revisit, back, focu
         onSubmit={event => {
           event.preventDefault();
           if (!answer || answer.checked) return;
-          change({ ...state, [index]: { ...answer, checked: true } });
+          change(index, { ...answer, checked: true });
         }}>
         <p className="question-number">Questão {index + 1} de {review.questions.length}</p>
         <fieldset disabled={answer?.checked}>
@@ -64,7 +94,7 @@ export function ModuleReview({ title, review, state, change, revisit, back, focu
           {item.snippet && <pre tabIndex={0}><code>{item.snippet}</code></pre>}
           {item.options.map((option, position) => <label key={option}>
             <input type="radio" name={`module-choice-${index}`} checked={answer?.choice === position}
-              onChange={() => change({ ...state, [index]: { choice: position, checked: false } })}/>
+              onChange={() => change(index, { choice: position, checked: false })}/>
             <span>{option}</span>
           </label>)}
         </fieldset>
@@ -81,7 +111,7 @@ export function ModuleReview({ title, review, state, change, revisit, back, focu
       </form>;
     })}
     {answered > 0 && <button type="button" className="back" onClick={() => {
-      change({});
+      reset();
       focusHeading();
     }}>Refazer questões</button>}
   </section>;

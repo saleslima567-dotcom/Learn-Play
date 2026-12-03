@@ -300,3 +300,19 @@ def test_registration_provider_failure_does_not_leave_a_token(registration_clien
     assert request_registration(client, 'aluno@example.com').status_code == 202
     with client.application.app_context():
         assert RegistrationEmail.query.count() == 0
+
+
+def test_failed_registration_resend_preserves_delivered_link(registration_client, monkeypatch):
+    from importlib import import_module
+
+    client, sent = registration_client
+    email = 'aluno@example.com'
+    assert request_registration(client, email).status_code == 202
+    previous = sent[0][3].split('#token=')[1]
+
+    def fail_delivery(*_args):
+        raise OSError('provider unavailable')
+
+    monkeypatch.setattr(import_module('learnplay.app'), 'send_registration_email', fail_delivery)
+    assert request_registration(client, email).status_code == 202
+    assert finish_registration(client, previous).status_code == 201

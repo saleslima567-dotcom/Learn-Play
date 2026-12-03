@@ -393,3 +393,80 @@ def test_course_completion_notification_is_unique_after_adding_a_lesson(client):
     assert "script-src 'self' 'nonce-" in certificate.headers['Content-Security-Policy']
     with client.application.app_context():
         assert NotificationOutbox.query.filter_by(event_key=f'course-complete:{student_id}:{course_id}').count() == 1
+
+
+def test_catalog_paginates_equal_titles_without_duplicates(client):
+    with client.application.app_context():
+        instructor = User.query.filter_by(role='instructor').one()
+        db.session.add_all(Course(title='Cursos com mesmo título', description='Teste de página',
+                                  instructor_id=instructor.id, status='published') for _ in range(21))
+        db.session.commit()
+    first = client.get('/api/v1/courses').json
+    second = client.get('/api/v1/courses', query_string={'cursor': first['next_cursor']}).json
+    assert len(first['items']) == 20
+    assert len(second['items']) == 5
+    assert len({item['id'] for item in first['items'] + second['items']}) == 25
+    assert second['next_cursor'] is None
+    assert client.get('/api/v1/courses?cursor=broken').status_code == 422
+
+
+def test_assessment_edits_keep_old_scores_and_open_current_revision(client):
+    from learnplay.app import AssessmentAttempt
+
+    student = client.application.test_client()
+    student_headers = {'X-CSRF-Token': login(student, 'aluna@learnplay.local', 'Aluno12345!')}
+    teacher_headers = {'X-CSRF-Token': login(client, 'professor@learnplay.local', 'Professor123!')}
+    course = next(c for c in student.get('/api/v1/courses').json['items'] if c['title'].startswith('Python'))
+    public = f"/api/v1/courses/{course['id']}"
+    editor = f"/api/v1/instructor/courses/{course['id']}"
+    assert student.post(public + '/enrollments', headers=student_headers).status_code == 201
+    assert student.get(editor + '/editor').status_code == 403
+    assert 'correct_option' in client.get(editor + '/editor').json['assessment']['questions'][0]
+
+    def save(prompt):
+        result = client.put(editor + '/assessment', json={'title': 'Teste', 'max_attempts': 1,
+                            'questions': [{'prompt': prompt, 'options': ['Uma', 'Duas'], 'correct_option': 0}]},
+                            headers=teacher_headers)
+        assert result.status_code == 200
+        return result.json['assessment']
+
+    def answer(assessment):
+        question = assessment['questions'][0]
+        assert 'correct_option' not in question
+        return student.post(public + f"/assessments/{assessment['id']}/attempts", headers=student_headers,
+                            json={'revision': assessment['revision'], 'answers': {question['id']: 0}})
+
+    old = save('Qual a primeira alternativa?')
+    assert answer(old).json['score'] == 100
+    assert save('Qual a primeira alternativa?') == old
+    assert answer(old).status_code == 409
+    new = save('Qual a primeira opção nesta versão?')
+    assert new['revision'] == old['revision'] + 1
+    assert answer(old).status_code == 409
+    current = answer(new)
+    assert current.status_code == 200
+    assert current.json['attempt_number'] == 1
+    with client.application.app_context():
+        assert {item.revision for item in AssessmentAttempt.query.all()} == {old['revision'], new['revision']}
+
+
+def test_database_outage_is_reported_as_api_unavailable(client):
+    from sqlalchemy import event
+    from sqlalchemy.exc import OperationalError
+
+    with client.application.app_context():
+        engine = db.engine
+
+    def unavailable(*_args):
+        raise OperationalError('SELECT', {}, OSError('Temporary database outage'))
+
+    event.listen(engine, 'before_cursor_execute', unavailable)
+    try:
+        assert client.get('/api/v1/health/live').status_code == 200
+        for endpoint in ('/api/v1/health/ready', '/api/v1/courses'):
+            result = client.get(endpoint)
+            assert result.status_code == 503
+            assert result.is_json
+    finally:
+        event.remove(engine, 'before_cursor_execute', unavailable)
+    assert client.get('/api/v1/courses').status_code == 200

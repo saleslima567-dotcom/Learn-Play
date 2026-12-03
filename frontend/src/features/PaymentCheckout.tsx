@@ -125,6 +125,16 @@ export function PaymentCheckout({ enrollmentId, userId, api, back, approved }: P
           </div>
           {!preparing && (selected === 'credit' || selected === 'debit') &&
             <DemoCardFields key={selected} method={selected} disabled={confirm.isPending}/>}
+          {!preparing && selected && <div className="payment-card-fields">
+            <div className="payment-card-grid">
+              <div className="payment-card-full">
+                <label htmlFor="demo-payment-cpf">CPF fictício (opcional)</label>
+                <input id="demo-payment-cpf" type="text" inputMode="numeric" autoComplete="off" maxLength={14}
+                  pattern={'(?:[0-9]{11}|[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2})'} aria-describedby="demo-payment-cpf-example"/>
+                <small id="demo-payment-cpf-example">Exemplo de simulação 000.000.000-00</small>
+              </div>
+            </div>
+          </div>}
         </>}
       </section>
       <section className="payment-summary" aria-labelledby="payment-summary-heading">
