@@ -23,11 +23,13 @@ O **LearnPlay** é um protótipo acadêmico de plataforma de aprendizagem online
 
 O projeto inclui uma **SPA em React** e uma **API REST em Flask**, com persistência em banco de dados, autorização por perfil e funcionalidades demonstrativas de matrícula e aprendizagem. A interface utiliza uma identidade em **vinho e grafite**, com alternância entre temas claro e escuro e ajustes de acessibilidade.
 
-Pagamentos, reprodução de vídeo e notificações externas são demonstrativos. A aplicação não processa cobranças reais.
+Os pagamentos e o player de vídeo são demonstrativos. A confirmação de cadastro e a recuperação de senha usam envio transacional pelo Brevo.
+
+A implementação do banco de dados do LearnPlay teve apoio de inteligência artificial.
 
 ### Confirmação de e-mail e recuperação de senha
 
-Ao selecionar **Criar conta**, informe um e-mail ao qual você tenha acesso. Abra o link recebido para definir seu nome completo e sua senha. O link de cadastro expira em 60 minutos, funciona uma vez e pode ser solicitado novamente. A confirmação se aplica a novas contas.
+Ao selecionar **Criar conta**, informe um e-mail ao qual você tenha acesso. Abra o link recebido para definir seu nome completo e sua senha. O link de cadastro expira em 60 minutos, funciona uma vez e pode ser solicitado novamente. A confirmação se aplica a novas contas. Para quem já tem conta, a tela de cadastro oferece atalhos para entrar ou recuperar a senha.
 
 Quando o envio transacional está configurado, abra **Entrar → Esqueci minha senha** e informe o e-mail cadastrado. O link permite redefinir a senha uma vez e expira em 30 minutos. Ao salvar, as sessões anteriores da conta são encerradas. Depois, entre com a senha nova.
 
@@ -47,7 +49,8 @@ A confirmação de cadastro e a recuperação de senha usam o mesmo remetente tr
 - **Meus cursos** mostra a última aula acessada, o percentual de conclusão e um gráfico de progresso das matrículas ativas. O aluno pode retomar o curso ou revisar aulas concluídas.
 - **Python do zero ao primeiro projeto** traz aulas escritas organizadas em módulos, exercícios com feedback, um resumo para baixar e o código do projeto de lista de tarefas (`tarefas.py`).
 - **Avaliações** têm limite de tentativas e correção na API. Nos cursos com projeto, o aluno que conclui as aulas pode guardar um link privado na seção **Meu projeto** e reabrir o trabalho depois. Esse registro é opcional.
-- **Certificados** podem ser emitidos após concluir todas as aulas. Em **Meus cursos**, selecione **Ver conclusão**, confirme o nome completo e clique em **Emitir certificado**. A página permite corrigir o nome, imprimir ou salvar em PDF e gerar ou desativar um link público de verificação.
+- **Certificados** podem ser emitidos após concluir todas as aulas. Em **Meus cursos**, selecione **Ver conclusão**, confirme o nome completo e clique em **Emitir certificado**. O certificado usa a identidade visual do LearnPlay, mostra o código, a data de emissão e a carga horária quando registrada. O aluno pode corrigir o nome, imprimir ou salvar em PDF A4 e gerar ou desativar um link público de verificação.
+- **Favoritos** exibe os cursos salvos em uma grade responsiva. As páginas **Ajuda** e **Sobre** explicam os recursos da plataforma, com perguntas por assunto e atalhos para recuperação de senha e Meus cursos.
 - **Interface** responsiva, com temas claro e escuro, foco visível e respeito à preferência por movimento reduzido.
 
 ### Matrícula e pagamento simulado
@@ -68,6 +71,7 @@ A confirmação de cadastro e a recuperação de senha usam o mesmo remetente tr
 | **API** | Python 3.12, Flask, Flask-SQLAlchemy, SQLAlchemy |
 | **QR Code e comprovante** | qrcode, ReportLab |
 | **Persistência** | PostgreSQL no Docker Compose/Render; SQLite na execução local e nos testes |
+| **E-mails transacionais** | Brevo via API HTTPS para cadastro e recuperação de senha |
 | **Infraestrutura e qualidade** | Docker, Docker Compose, Render, GitHub Actions e pytest |
 
 ## Arquitetura implementada
@@ -178,7 +182,7 @@ No Render, as senhas dos perfis de teste são configuradas pelas variáveis `DEM
 
 ## Testes e integração contínua
 
-O GitHub Actions compila o frontend, executa os testes da API e audita dependências em pull requests e atualizações da branch `main`. Os testes da API cobrem, entre outros fluxos, o acesso às aulas após o pagamento simulado, a emissão do comprovante e a proteção contra acesso por outra conta.
+O GitHub Actions compila o frontend, executa os testes da API e audita dependências em pull requests e atualizações da branch `main`. Os testes da API cobrem confirmação de e-mail, recuperação de senha, emissão de certificado, acesso às aulas após pagamento simulado, comprovantes e isolamento de dados entre contas.
 
 **Frontend:**
 
@@ -204,7 +208,7 @@ Veja o resultado das execuções em **[LearnPlay Quality](https://github.com/sal
 
 **[Abrir o LearnPlay no Render](https://learnplay-lzk9.onrender.com/)**
 
-A implantação do protótipo usa `render.yaml` e o `Dockerfile` da raiz. O serviço compila React/Vite, executa a API Flask com Gunicorn e pode usar PostgreSQL gerenciado. O worker externo de notificações não faz parte da configuração básica gratuita do serviço web.
+A implantação do protótipo usa `render.yaml` e o `Dockerfile` da raiz. O serviço compila React/Vite, executa a API Flask com Gunicorn e pode usar PostgreSQL gerenciado. Os e-mails de cadastro e recuperação são enviados pela API via Brevo. O worker da outbox demonstrativa é um processo separado.
 
 Para criar outra implantação, conecte o repositório ao Render e configure as variáveis de ambiente exigidas pelo Blueprint. O nome técnico dos recursos no `render.yaml` pode diferir da marca **LearnPlay** exibida na interface.
 
@@ -214,11 +218,11 @@ Para criar outra implantação, conecte o repositório ao Render e configure as 
 
 - **Pagamentos:** confirmação simulada; não há gateway ou cobrança real.
 - **Vídeos:** interface de player ilustrativa; não há streaming nem armazenamento S3 conectado.
-- **Notificações:** o worker processa uma outbox demonstrativa, mas não envia e-mails reais.
-- **Banco:** a inicialização do esquema não substitui migrações versionadas.
+- **Notificações de eventos dos cursos:** o worker registra o processamento em uma outbox demonstrativa. Os e-mails de autenticação usam o Brevo.
+- **Banco:** o repositório contém migrações Alembic verificadas em CI. A implantação atual usa o inicializador de tabelas.
 - **Produção:** disponibilidade, desempenho sob carga, backup e recuperação não foram validados para operação comercial.
 
-**Possíveis evoluções:** testes automatizados de ponta a ponta, migrações versionadas, integrações reais de mídia e pagamento, melhoria contínua da acessibilidade e otimização do bundle de frontend.
+**Possíveis evoluções:** mais testes automatizados de ponta a ponta, integrações reais de mídia e pagamento, melhoria contínua da acessibilidade e otimização do bundle de frontend.
 
 ## Documentação acadêmica e técnica
 
@@ -250,7 +254,7 @@ Para criar outra implantação, conecte o repositório ao Render e configure as 
 - Cabeçalhos anti-clickjacking, CSP parcial (não é política XSS completa), HSTS quando configurado para produção e cache privado desabilitado para API.
 - Em produção, senhas públicas de demonstração são recusadas e sessões de contas que ainda usam essas senhas são revogadas na inicialização. Contas e registros existentes não são excluídos. **Configure credenciais exclusivas por meio das variáveis protegidas do provedor.** Uma conta que ainda utiliza a senha pública pode ser recuperada ao definir seu segredo individual no Render (16 a 128 caracteres, exclusivo e não público) e executar o deploy. A rotina troca somente senhas padrão identificadas, preserva senhas personalizadas e revoga sessões antigas. Não coloque segredos em commits, logs ou documentação. A seed em produção requer três segredos exclusivos e fortes; o Blueprint desabilita a seed por padrão.
 - Tentativas de avaliação são serializadas por matrícula com bloqueio de linha no PostgreSQL. SQLite é utilizado nos testes; não oferece a mesma garantia de concorrência.
-- Flask atualizado para 3.1.3 (CVE-2026-27205) e pytest para 9.0.3. O workflow de segurança executa `pip-audit` e `npm audit --audit-level=high`. Alertas moderados da cadeia shadcn/minimatch permanecem em avaliação; aprovação da CI não implica ausência de vulnerabilidades.
+- O workflow de segurança executa `pip-audit` e `npm audit --audit-level=high`. As versões utilizadas estão em `backend/requirements.txt` e `frontend/package-lock.json`.
 - Pagamentos e certificados continuam demonstrativos: não utilizar como comprovação comercial ou certificação formal.
 
 Pendências: validar a configuração real do Render, rotação das credenciais existentes, MFA, proteção anti-bot, auditoria de dependências transitivas, testes de concorrência PostgreSQL e avaliação de CSP completa em staging.

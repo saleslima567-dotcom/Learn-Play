@@ -6,7 +6,9 @@ Flask REST API em `backend/learnplay/app.py`; sessão de servidor persistida no 
 `python wsgi.py` (na pasta backend)
 `python -m pytest -q`
 
-O checkout de demonstração processa Pix, crédito e débito simulados localmente, sem credenciais de pagamento. Notificações são processadas pelo worker e registradas como `sent_demo`.
+O checkout de demonstração processa Pix, crédito e débito simulados localmente, sem credenciais de pagamento. O worker registra notificações demonstrativas de eventos de curso como `sent_demo`. A API web envia os e-mails transacionais de cadastro e recuperação via Brevo.
+
+A implementação do banco de dados do LearnPlay teve apoio de inteligência artificial.
 
 ## Esquema versionado
 
@@ -25,8 +27,15 @@ Configure o envio pela API HTTPS da Brevo. Verifique um remetente em **Senders, 
 | `PASSWORD_RESET_FROM_EMAIL` | E-mail remetente verificado |
 | `PUBLIC_APP_ORIGIN` | `https://learnplay-lzk9.onrender.com` |
 
-Em **Criar conta**, a pessoa informa o e-mail e recebe um link válido por 60 minutos. A conta só é criada quando ela abre esse link e define o nome e a senha. Uma nova solicitação substitui o link anterior. Sem um provedor configurado, a API recusa pedidos de envio para cadastro. As contas existentes mantêm o acesso e a recuperação de senha.
+Em **Criar conta**, a pessoa informa o e-mail e recebe um link válido por 60 minutos. A conta só é criada quando ela abre esse link e define o nome e a senha. Uma nova solicitação substitui o link anterior. Sem um provedor configurado, a API recusa pedidos de envio para cadastro. As contas existentes mantêm o acesso e a recuperação de senha. Na mesma aba, após sair da conta, a interface reconhece o e-mail da sessão recém-encerrada e oferece os atalhos para entrar ou recuperar a senha. Em sessões novas, a resposta pública é genérica.
 
 O botão **Esqueci minha senha** fica visível no login. Até o envio ser configurado, a tela informa que a recuperação está indisponível. A configuração é lida na inicialização do serviço. Após o deploy, confira a entrega e o login com a nova senha usando uma conta própria. O aviso da tela é genérico para endereços existentes e inexistentes. O token bruto fica no link enviado e na memória durante a operação. O banco guarda o hash. Os dois fluxos têm respostas genéricas, limites de solicitações e tokens de uso único. Em produção, não inclua tokens em logs nem publique a chave da Brevo.
 
 No cadastro, o filtro multilíngue é aplicado ao nome, à parte do e-mail antes do `@` e à senha. A redefinição verifica a nova senha. Os valores originais seguem para os fluxos normais de autenticação, sem transformação pelo filtro. Contas já existentes continuam podendo entrar com as credenciais atuais.
+
+
+## Certificados e projetos do aluno
+
+Concluídas as aulas, a API permite emitir o certificado e revisar o nome completo. A emissão registra os dados do documento para consultas posteriores. A página HTML permite impressão ou salvamento em PDF A4 pelo navegador. O link público de verificação só é gerado quando solicitado pelo aluno e pode ser desativado sem apagar o certificado.
+
+O link de **Meu projeto** fica na ficha privada do aluno e serve para reabrir o trabalho. É um registro opcional, independente da emissão do certificado.
