@@ -1,12 +1,13 @@
 // TypeScript / frontend/src/main.tsx / React 19 + Vite 8 / LearnPlay web client
-import React,{lazy,Suspense,useEffect,useState}from'react';import{createRoot}from'react-dom/client';import{ArrowRight,GraduationCap,LogOut,Moon,Play,Search,Sun}from'lucide-react';import { Detail, Mine } from './components/CatalogPages';
+import React,{lazy,Suspense,useEffect,useState}from'react';import{createRoot}from'react-dom/client';import{ArrowRight,GraduationCap,LogOut,Moon,Search,Sun}from'lucide-react';import { Detail, Mine } from './components/CatalogPages';
 import { AboutPage, Favorites, HelpPage } from './components/StudentPages';
 import { WeeklyMission } from './features/WeeklyMission';
 import type { U, L, A, C, E, AssessmentResult } from './model';
 import { PaymentCheckout, readPaymentEnrollment } from './features/PaymentCheckout';
 import { CourseExplorer } from './features/CourseExplorer';
 import { Discovery, readDiscoveryPage } from './features/Discovery';
-import { hasWrittenPythonCourse, lessonModules, pythonLessonFor } from './features/pythonLessons';
+import { hasWrittenPythonCourse } from './features/pythonLessons';
+import { lessonModules, writtenLessonFor } from './features/writtenLessons';
 import { PythonMaterials, PythonPractice } from './features/PythonPractice';
 import type { PracticeAnswers } from './features/PythonPractice';
 import { courseGuide } from './features/coursePractice';
@@ -313,13 +314,25 @@ function Learn({ course, remember, back, done, quiz }: LearnProps) {
   const [submitting, setSubmitting] = useState(false);
   const selected = lessons.find(lesson => lesson.id === selectedId) ?? lessons.find(lesson => !lesson.completed) ?? lessons[0];
   const mission = selected ? courseGuide(course)?.steps[selected.title] : undefined;
-  const written = selected ? pythonLessonFor(course, selected.title) : undefined;
+  const written = selected ? writtenLessonFor(course, selected.title) : undefined;
+  const practice = written?.practice ?? (mission && { exercise: mission.mission, check: mission.check });
+  const selectedIndex = selected ? lessons.indexOf(selected) : -1;
   useEffect(() => {
     if (selected && !reviewing) remember(course.id, selected);
   }, [course.id, selected?.id, remember, reviewing]);
-  const focusHeading = () => requestAnimationFrame(() => document.getElementById('lesson-content-title')?.focus());
+  const focusHeading = () => requestAnimationFrame(() => {
+    const heading = document.getElementById('lesson-content-title');
+    heading?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    heading?.focus({ preventScroll: true });
+  });
   function openActivity(next: 'quiz' | 'practice') {
     setActivity(next);
+    focusHeading();
+  }
+  function openLesson(lesson: L) {
+    selectLesson(lesson.id);
+    setReviewing(undefined);
+    setActivity(undefined);
     focusHeading();
   }
   function reviewLesson(lesson: L, from: 'quiz' | 'practice') {
@@ -338,16 +351,19 @@ function Learn({ course, remember, back, done, quiz }: LearnProps) {
     finally { setSubmitting(false); }
   }
   return <main className="learning">
-    <div className="learnhead"><button className="back" onClick={back}>← meus cursos</button>　{course.title}</div>
-    <div className="learnlayout"><aside><b>CONTEÚDO DO CURSO</b>
-      {lessonModules(course).map(module => <div className={module.title ? 'lesson-module' : undefined} key={module.title ?? course.id}>
-        {module.title && <div className="lesson-module-heading">
+    <div className="learnhead">
+      <button className="back" onClick={back}>← Meus cursos</button>
+      <h1>{course.title}</h1>
+    </div>
+    <div className="learnlayout"><aside aria-label="Conteúdo do curso"><b aria-hidden="true">CONTEÚDO DO CURSO</b>
+      {lessonModules(course).map(module => <div className="lesson-module" key={module.title}>
+        <div className="lesson-module-heading">
           <h3>{module.title}</h3>
           <small>{module.lessons.filter(lesson => lesson.completed).length} de {module.lessons.length} {module.lessons.length === 1 ? 'concluída' : 'concluídas'}</small>
-        </div>}
+        </div>
         {module.lessons.map(lesson => <button className={selected?.id === lesson.id && !activity ? 'chosen' : ''}
           aria-current={selected?.id === lesson.id && !activity ? 'step' : undefined}
-          key={lesson.id} onClick={() => { selectLesson(lesson.id); setReviewing(undefined); setActivity(undefined); }}>
+          key={lesson.id} onClick={() => openLesson(lesson)}>
           {lesson.completed ? '✓' : String(lessons.indexOf(lesson) + 1).padStart(2, '0')}　{lesson.title}
         </button>)}
       </div>)}
@@ -388,23 +404,32 @@ function Learn({ course, remember, back, done, quiz }: LearnProps) {
       </form> : selected && <>
         {reviewing && <button className="discovery-link" onClick={() => openActivity(reviewing)}>
           {reviewing === 'practice' ? 'Voltar à prática' : 'Voltar à avaliação'}</button>}
-        {!written && <div className="video"><Play aria-hidden="true" fill="currentColor"/><small>AULA DEMONSTRATIVA · PLAYER DE VÍDEO</small></div>}
-        <small className="eyebrow">aula {String(lessons.indexOf(selected) + 1).padStart(2, '0')}</small>
+        <small className="eyebrow">Aula {String(selectedIndex + 1).padStart(2, '0')}</small>
         <h2 id="lesson-content-title" tabIndex={-1}>{selected.title}</h2>
-        {written ? <div className="written-lesson">
-          {written.explanation.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
-          <h3>Exemplo em Python</h3>
-          <pre><code>{written.example}</code></pre>
-          <p><strong>Resultado esperado.</strong> {written.expected}</p>
-          <div className="lesson-mission">
-            <h3>Agora pratique</h3><p>{written.exercise}</p><p><strong>Como conferir.</strong> {written.check}</p>
-          </div>
-          <PythonMaterials projectLesson={selected.title === 'Projeto: lista de tarefas'}/>
-        </div> : <p>{selected.description}</p>}
-        {mission && !written && <div className="lesson-mission"><small className="eyebrow">Missão prática · cerca de {mission.minutes} min</small>
-          <h3>{mission.mission}</h3><p><strong>Como conferir</strong> · {mission.check}</p></div>}
+        <div className="written-lesson">
+          {written ? <>
+            {written.explanation.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+            <h3>{written.exampleTitle}</h3>
+            {written.exampleKind === 'code'
+              ? <pre tabIndex={0}><code>{written.example}</code></pre>
+              : <div className="lesson-example">{written.example}</div>}
+            <p><strong>Resultado esperado.</strong> {written.expected}</p>
+          </> : <p>{selected.description}</p>}
+          {practice && <div className="lesson-mission">
+            <h3>Agora pratique</h3>
+            <p>{practice.exercise}</p>
+            <p><strong>Como conferir.</strong> {practice.check}</p>
+          </div>}
+          {written && hasWrittenPythonCourse(course) &&
+            <PythonMaterials projectLesson={selected.title === 'Projeto: lista de tarefas'}/>}
+        </div>
         <button className="primary" disabled={selected.completed} onClick={() => done(selected)}>
-          {selected.completed ? '✓ aula concluída' : 'marcar como concluída　✓'}</button>
+          {selected.completed ? '✓ Aula concluída' : 'Marcar como concluída　✓'}</button>
+        {lessons.length > 1 && <div className="lesson-navigation" aria-label="Navegação entre aulas" role="group">
+          {selectedIndex > 0 && <button className="back" onClick={() => openLesson(lessons[selectedIndex - 1])}>← Aula anterior</button>}
+          {selectedIndex < lessons.length - 1 &&
+            <button className="back" onClick={() => openLesson(lessons[selectedIndex + 1])}>Próxima aula →</button>}
+        </div>}
       </>}
     </section></div>
   </main>;
