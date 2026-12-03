@@ -23,7 +23,7 @@ O **LearnPlay** é um protótipo acadêmico de plataforma de aprendizagem online
 
 O projeto inclui uma **SPA em React** e uma **API REST em Flask**, com persistência em banco de dados, autorização por perfil e funcionalidades demonstrativas de matrícula e aprendizagem. A interface utiliza uma identidade em **vinho e grafite**, com alternância entre temas claro e escuro e ajustes de acessibilidade.
 
-Os pagamentos e o player de vídeo são demonstrativos. A confirmação de cadastro e a recuperação de senha usam envio transacional pelo Brevo.
+Os pagamentos são demonstrativos, e as aulas do catálogo usam materiais escritos. A confirmação de cadastro e a recuperação de senha usam envio transacional pelo Brevo.
 
 A implementação do banco de dados do LearnPlay teve apoio de inteligência artificial.
 
@@ -47,7 +47,8 @@ A confirmação de cadastro e a recuperação de senha usam o mesmo remetente tr
 ### Aulas, prática e progresso
 
 - **Meus cursos** mostra a última aula acessada, o percentual de conclusão e um gráfico de progresso das matrículas ativas. O aluno pode retomar o curso ou revisar aulas concluídas.
-- **Python do zero ao primeiro projeto** traz aulas escritas organizadas em módulos, exercícios com feedback, um resumo para baixar e o código do projeto de lista de tarefas (`tarefas.py`).
+- **Aulas escritas em módulos** para Python, Git e GitHub, Design de interfaces e Comunicação e liderança. Cada aula do catálogo reúne uma explicação, um exemplo, um exercício e uma forma de conferir o resultado.
+- **Python do zero ao primeiro projeto** inclui exercícios com feedback, um resumo para baixar e o código do projeto de lista de tarefas (`tarefas.py`).
 - **Avaliações** têm limite de tentativas e correção na API. Nos cursos com projeto, o aluno que conclui as aulas pode guardar um link privado na seção **Meu projeto** e reabrir o trabalho depois. Esse registro é opcional.
 - **Certificados** podem ser emitidos após concluir todas as aulas. Em **Meus cursos**, selecione **Ver conclusão**, confirme o nome completo e clique em **Emitir certificado**. O certificado usa a identidade visual do LearnPlay, mostra o código, a data de emissão e a carga horária quando registrada. O aluno pode corrigir o nome, imprimir ou salvar em PDF A4 e gerar ou desativar um link público de verificação.
 - **Favoritos** exibe os cursos salvos em uma grade responsiva. As páginas **Ajuda** e **Sobre** explicam os recursos da plataforma, com perguntas por assunto e atalhos para recuperação de senha e Meus cursos.
@@ -217,7 +218,7 @@ Para criar outra implantação, conecte o repositório ao Render e configure as 
 **Demonstrativo atualmente:**
 
 - **Pagamentos:** confirmação simulada; não há gateway ou cobrança real.
-- **Vídeos:** interface de player ilustrativa; não há streaming nem armazenamento S3 conectado.
+- **Material didático:** aulas escritas com exemplos e exercícios. A arquitetura documenta integração de mídia como evolução.
 - **Notificações de eventos dos cursos:** o worker registra o processamento em uma outbox demonstrativa. Os e-mails de autenticação usam o Brevo.
 - **Banco:** o repositório contém migrações Alembic verificadas em CI. A implantação atual usa o inicializador de tabelas.
 - **Produção:** disponibilidade, desempenho sob carga, backup e recuperação não foram validados para operação comercial.

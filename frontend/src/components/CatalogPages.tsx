@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, BookOpen, ShieldCheck } from 'lucide-react';
 import type { C, E, U } from '../model';
 import { glyph, lessonCount, money } from '../presentation';
 import { lessonTime, levelGuides, courseGuide, practiceTime } from '../features/coursePractice';
-import { hasWrittenPythonCourse, lessonModules } from '../features/pythonLessons';
+import { lessonModules, writtenLessonFor } from '../features/writtenLessons';
 import { projectTitle } from '../features/Discovery';
 import { CourseCertificate } from '../features/CourseCertificate';
 import { ProjectAchievement } from '../features/ProjectAchievement';
@@ -26,6 +26,7 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
     if (selectedIndex >= 0) highlightedLesson.current?.focus();
   }, [c.id, selectedIndex]);
   const guide = courseGuide(c);
+  const writtenCount = lessons.filter(lesson => writtenLessonFor(c, lesson.title)).length;
   const practiceMinutes = practiceTime(c);
   const active = enrollment?.status === 'active' || c.enrollment_status === 'active';
   const completed = new Set(c.completed_lesson_ids);
@@ -54,12 +55,12 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
         </details>
       </section>}
       <h2>Aulas do curso</h2>
-      {lessonModules(c).map(module => <div className="course-module" key={module.title ?? c.id}>
-        {module.title && <h3>{module.title}</h3>}
-        <ol className="course-outline" start={module.lessons.length ? lessons.indexOf(module.lessons[0]) + 1 : 1}>
+      {lessonModules(c).map(module => <div className="course-module" key={module.title}>
+        <h3>{module.title}</h3>
+        <ol className="course-outline">
           {module.lessons.map(lesson => {
             const highlighted = lessons[selectedIndex]?.id === lesson.id;
-            return <li key={lesson.id} ref={highlighted ? highlightedLesson : undefined} tabIndex={highlighted ? -1 : undefined}>
+            return <li key={lesson.id} value={lessons.indexOf(lesson) + 1} ref={highlighted ? highlightedLesson : undefined} tabIndex={highlighted ? -1 : undefined}>
               <strong>{lesson.title}</strong>
               <small>{lesson.duration_seconds < 60 ? `${lesson.duration_seconds} s` : lessonTime(Math.round(lesson.duration_seconds / 60))} de aula
                 {active && completed.has(lesson.id) && ' · Concluída'}</small>
@@ -81,7 +82,9 @@ export function Detail({ c, user, enrollment, back, join, learn, login, start, s
       <section className="course-inclusions" aria-labelledby="course-inclusions-title">
         <h2 id="course-inclusions-title">O curso inclui</h2>
         <ul>
-          <li>{lessonCount(c.lesson_count)} {hasWrittenPythonCourse(c) ? (c.lesson_count === 1 ? 'escrita' : 'escritas') : (c.lesson_count === 1 ? 'demonstrativa' : 'demonstrativas')}</li>
+          <li>{lessonCount(c.lesson_count)}{writtenCount > 0 && writtenCount === c.lesson_count
+            ? (writtenCount === 1 ? ' escrita' : ' escritas')
+            : writtenCount > 0 ? ` · ${lessonCount(writtenCount)} com explicação e prática` : ''}</li>
           {c.assessment && <li>Avaliação de conhecimentos</li>}
           <li>Certificado imprimível após a conclusão</li>
         </ul>

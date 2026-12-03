@@ -131,19 +131,32 @@
   .detail aside.course-sidebar { position: static; }
 }
 
-.written-lesson { max-width: 70ch; line-height: 1.65; }
-.written-lesson > p { color: var(--muted); }
-.written-lesson pre {
+.learnhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1rem; }
+.learnhead .back { min-height: 44px; }
+.learnhead h1 { margin: 0; color: var(--ink); font-size: clamp(1.05rem, 2.2vw, 1.4rem); font-weight: 750; overflow-wrap: anywhere; }
+.learnlayout > section { min-width: 0; }
+#lesson-content-title { scroll-margin-top: 6rem; overflow-wrap: anywhere; }
+.written-lesson { max-width: 70ch; line-height: 1.65; overflow-wrap: anywhere; }
+.written-lesson > p { color: var(--muted); margin: 0 0 .8rem; }
+.written-lesson > h3 { margin: 1.15rem 0 .4rem; }
+.written-lesson pre, .lesson-example {
   background: var(--surface-soft);
   border: 1px solid var(--line);
   border-radius: .75rem;
   color: var(--ink);
   padding: 1rem;
-  overflow: auto;
   max-width: 100%;
-  font-size: .875rem;
+  margin: 0 0 .7rem;
 }
-.learnlayout > section { min-width: 0; }
+.written-lesson pre { overflow: auto; font-size: .875rem; }
+.lesson-example { white-space: pre-line; }
+.lesson-mission h3 { margin: 0 0 .4rem; }
+.lesson-mission p + p { margin-top: .45rem; }
+.lesson-navigation { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .35rem 1rem; margin-top: 1rem; }
+.lesson-navigation .back { min-height: 44px; color: var(--purple); }
+@media (max-width: 620px) {
+  .learnlayout > aside { max-height: min(52vh, 25rem); }
+}
 
 .lesson-module { margin: .75rem 0; }
 .lesson-module-heading { padding: .45rem .65rem; }
