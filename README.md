@@ -4,7 +4,7 @@
 
 **Aprender abre caminhos.**
 
-Plataforma acadêmica de cursos online com catálogo, aulas, avaliações e acompanhamento de progresso. Experimente a matrícula com pagamento simulado, estude Python com exercícios e materiais e compartilhe seu certificado de conclusão por um link verificável.
+Plataforma acadêmica de cursos online com aulas escritas, atividades por módulo e acompanhamento de progresso. O aluno pode praticar, retomar as aulas e emitir um certificado compartilhável. O professor pode escrever aulas e preparar avaliações pelo painel.
 
 [![LearnPlay Quality](https://github.com/saleslima567-dotcom/Learn-Play/actions/workflows/quality.yml/badge.svg)](https://github.com/saleslima567-dotcom/Learn-Play/actions/workflows/quality.yml)
 ![Status](https://img.shields.io/badge/status-prot%C3%B3tipo%20acad%C3%AAmico-87283f?style=flat)
@@ -27,11 +27,16 @@ Os pagamentos são demonstrativos, e as aulas do catálogo usam materiais escrit
 
 A implementação do banco de dados do LearnPlay teve apoio de inteligência artificial.
 
+### Atualizações de 2 e 3 de dezembro de 2026
+
+- A sala de aula passou a reunir **13 aulas, oito desafios práticos e 24 questões nos quatro cursos iniciais**. A aba **Atividades** dá acesso às revisões, e a última aula de cada módulo também oferece um atalho. [Mudanças na sala de aula](https://github.com/saleslima567-dotcom/Learn-Play/pull/45)
+- A revisão da auditoria acrescentou edição de aulas e avaliações, tentativas por versão, respostas sincronizadas entre abas, paginação do catálogo e CPF fictício opcional no checkout. Também trouxe correções no reenvio de e-mails e na resposta da API quando o banco fica indisponível. [Correções da auditoria](https://github.com/saleslima567-dotcom/Learn-Play/pull/46)
+
 ### Confirmação de e-mail e recuperação de senha
 
-Ao selecionar **Criar conta**, informe um e-mail ao qual você tenha acesso. Abra o link recebido para definir seu nome completo e sua senha. O link de cadastro expira em 60 minutos, funciona uma vez e pode ser solicitado novamente. A confirmação se aplica a novas contas. Para quem já tem conta, a tela de cadastro oferece atalhos para entrar ou recuperar a senha.
+Ao selecionar **Criar conta**, informe um e-mail ao qual você tenha acesso. Abra o link recebido para definir seu nome completo e sua senha. O link de cadastro expira em 60 minutos e funciona uma vez. Se o provedor recusar o reenvio, o link anterior continua válido até o fim do prazo original. A confirmação se aplica a novas contas. Para quem já tem conta, a tela de cadastro oferece atalhos para entrar ou recuperar a senha.
 
-Quando o envio transacional está configurado, abra **Entrar → Esqueci minha senha** e informe o e-mail cadastrado. O link permite redefinir a senha uma vez e expira em 30 minutos. Ao salvar, as sessões anteriores da conta são encerradas. Depois, entre com a senha nova.
+Quando o envio transacional está configurado, abra **Entrar → Esqueci minha senha** e informe o e-mail cadastrado. O link permite redefinir a senha uma vez e expira em 30 minutos. Ao salvar, as sessões anteriores da conta são encerradas. Depois, entre com a senha nova. O serviço repete o envio uma vez quando o provedor apresenta uma falha transitória.
 
 A confirmação de cadastro e a recuperação de senha usam o mesmo remetente transacional no Render. As contas internas de demonstração com endereço `@learnplay.local` seguem o procedimento administrativo de credenciais.
 
@@ -185,7 +190,7 @@ No Render, as senhas dos perfis de teste são configuradas pelas variáveis `DEM
 
 ## Testes e integração contínua
 
-O GitHub Actions compila o frontend, executa os testes da API e audita dependências em pull requests e atualizações da branch `main`. Os testes da API cobrem confirmação de e-mail, recuperação de senha, emissão de certificado, acesso às aulas após pagamento simulado, comprovantes e isolamento de dados entre contas.
+O GitHub Actions compila o frontend, executa os testes da API e audita dependências em pull requests e atualizações da branch `main`. Os testes da API cobrem confirmação de e-mail, recuperação de senha, emissão de certificado, acesso às aulas após pagamento simulado, comprovantes e isolamento de dados entre contas. Também verificam reenvio de cadastro com falha, paginação com títulos iguais, tentativas por versão e resposta JSON durante indisponibilidade do banco.
 
 **Frontend:**
 
@@ -222,7 +227,7 @@ Para criar outra implantação, conecte o repositório ao Render e configure as 
 - **Pagamentos:** confirmação simulada; não há gateway ou cobrança real.
 - **Material didático:** aulas escritas com exemplos e exercícios. A arquitetura documenta integração de mídia como evolução.
 - **Notificações de eventos dos cursos:** o worker registra o processamento em uma outbox demonstrativa. Os e-mails de autenticação usam o Brevo.
-- **Banco:** o repositório contém migrações Alembic verificadas em CI. A implantação atual usa o inicializador de tabelas.
+- **Banco:** o repositório contém migrações Alembic verificadas em CI. A implantação atual usa o inicializador de tabelas. Ele adiciona as colunas de revisão das avaliações em bancos existentes e inicializa as tentativas antigas na versão 1.
 - **Produção:** disponibilidade, desempenho sob carga, backup e recuperação não foram validados para operação comercial.
 
 **Possíveis evoluções:** mais testes automatizados de ponta a ponta, integrações reais de mídia e pagamento, melhoria contínua da acessibilidade e otimização do bundle de frontend.
