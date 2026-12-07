@@ -9,9 +9,9 @@ Plataforma acadêmica de cursos online com aulas escritas, atividades por módul
 [![LearnPlay Quality](https://github.com/saleslima567-dotcom/Learn-Play/actions/workflows/quality.yml/badge.svg)](https://github.com/saleslima567-dotcom/Learn-Play/actions/workflows/quality.yml)
 ![Status](https://img.shields.io/badge/status-prot%C3%B3tipo%20acad%C3%AAmico-87283f?style=flat)
 ![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-87283f?style=flat)
-![Backend](https://img.shields.io/badge/backend-Flask-222222?style=flat)
+![Publicação](https://img.shields.io/badge/publica%C3%A7%C3%A3o-Cloudflare%20Workers%20%2B%20D1-222222?style=flat)
 
-**[Acessar demonstração](https://learnplay-lzk9.onrender.com/)** · **[Arquitetura](./01_Passo_1_Arquitetura.md)** · **[Contrato da API](./contratos/openapi.yaml)**
+**[Acessar o LearnPlay](https://learnplay-original.saleslima567.workers.dev/)** · **[Arquitetura](./01_Passo_1_Arquitetura.md)** · **[Contrato da API](./contratos/openapi.yaml)**
 
 </div>
 
@@ -21,11 +21,16 @@ Plataforma acadêmica de cursos online com aulas escritas, atividades por módul
 
 O **LearnPlay** é um protótipo acadêmico de plataforma de aprendizagem online. A aplicação reúne o fluxo de quem procura um curso, acompanha aulas e conclui atividades com as ferramentas de quem cria conteúdos e administra a plataforma.
 
-O projeto inclui uma **SPA em React** e uma **API REST em Flask**, com persistência em banco de dados, autorização por perfil e funcionalidades demonstrativas de matrícula e aprendizagem. A interface utiliza uma identidade em **vinho e grafite**, com alternância entre temas claro e escuro e ajustes de acessibilidade.
+A versão pública tem uma **SPA em React** e uma **API REST no Cloudflare Workers**, com dados persistidos em **D1**. O backend Flask documentado neste repositório é a implementação original, também disponível para execução local. As duas implementações usam autorização por perfil e oferecem fluxos demonstrativos de matrícula e aprendizagem. A interface utiliza uma identidade em **vinho e grafite**, com alternância entre temas claro e escuro e ajustes de acessibilidade.
 
 Os pagamentos são demonstrativos, e as aulas do catálogo usam materiais escritos. A confirmação de cadastro e a recuperação de senha usam envio transacional pelo Brevo.
 
 A implementação do banco de dados do LearnPlay teve apoio de inteligência artificial.
+
+### Publicação de 6 de dezembro de 2026
+
+- O LearnPlay original passou a ser servido no Cloudflare Workers, com Cloudflare D1. Use o novo endereço público e entre novamente: as contas foram migradas, mas as sessões antigas não.
+- Na versão pública, o e-mail de cadastro e recuperação traz um código de uso único para colar no formulário.
 
 ### Atualizações de 2 e 3 de dezembro de 2026
 
@@ -34,11 +39,11 @@ A implementação do banco de dados do LearnPlay teve apoio de inteligência art
 
 ### Confirmação de e-mail e recuperação de senha
 
-Ao selecionar **Criar conta**, informe um e-mail ao qual você tenha acesso. Abra o link recebido para definir seu nome completo e sua senha. O link de cadastro expira em 60 minutos e funciona uma vez. Se o provedor recusar o reenvio, o link anterior continua válido até o fim do prazo original. A confirmação se aplica a novas contas. Para quem já tem conta, a tela de cadastro oferece atalhos para entrar ou recuperar a senha.
+Ao selecionar **Criar conta**, informe um e-mail ao qual você tenha acesso. Abra a página de confirmação e cole o código do e-mail para definir seu nome completo e sua senha. O código de cadastro expira em 60 minutos e funciona uma vez. Se o provedor recusar o reenvio, o código anterior continua válido até o fim do prazo original. A confirmação se aplica a novas contas. Para quem já tem conta, a tela de cadastro oferece atalhos para entrar ou recuperar a senha.
 
-Quando o envio transacional está configurado, abra **Entrar → Esqueci minha senha** e informe o e-mail cadastrado. O link permite redefinir a senha uma vez e expira em 30 minutos. Ao salvar, as sessões anteriores da conta são encerradas. Depois, entre com a senha nova. O serviço repete o envio uma vez quando o provedor apresenta uma falha transitória.
+Quando o envio transacional está configurado, abra **Entrar → Esqueci minha senha** e informe o e-mail cadastrado. Abra a página de redefinição e cole o código do e-mail. O código funciona uma vez e expira em 30 minutos. Ao salvar, as sessões anteriores da conta são encerradas. Depois, entre com a senha nova. O serviço repete o envio uma vez quando o provedor apresenta uma falha transitória.
 
-A confirmação de cadastro e a recuperação de senha usam o mesmo remetente transacional no Render. As contas internas de demonstração com endereço `@learnplay.local` seguem o procedimento administrativo de credenciais.
+Na versão pública, a confirmação de cadastro e a recuperação de senha usam o mesmo remetente transacional do Brevo. As contas internas de demonstração com endereço `@learnplay.local` seguem o procedimento administrativo de credenciais.
 
 ## Funcionalidades
 
@@ -76,13 +81,13 @@ A confirmação de cadastro e a recuperação de senha usam o mesmo remetente tr
 | **Interações** | Motion, Sonner |
 | **Dados e formulários** | TanStack Query, React Hook Form, Zod |
 | **Gráficos** | Recharts (carregado sob demanda no painel do aluno) |
-| **API** | Python 3.12, Flask, Flask-SQLAlchemy, SQLAlchemy |
-| **QR Code e comprovante** | qrcode, ReportLab |
-| **Persistência** | PostgreSQL no Docker Compose/Render; SQLite na execução local e nos testes |
+| **API** | Cloudflare Workers na versão pública; Python 3.12, Flask e SQLAlchemy na implementação original |
+| **QR Code e comprovante** | qrcode e pdf-lib na versão pública; qrcode e ReportLab na implementação original |
+| **Persistência** | Cloudflare D1 na versão pública; PostgreSQL no Docker Compose/Render original; SQLite no ambiente local e de testes |
 | **E-mails transacionais** | Brevo via API HTTPS para cadastro e recuperação de senha |
-| **Infraestrutura e qualidade** | Docker, Docker Compose, Render, GitHub Actions e pytest |
+| **Infraestrutura e qualidade** | Cloudflare Workers e D1 na publicação; Docker, GitHub Actions e pytest no fluxo da versão original |
 
-## Arquitetura implementada
+## Arquitetura da implementação original (Flask)
 
 ```mermaid
 flowchart LR
@@ -214,9 +219,9 @@ Veja o resultado das execuções em **[LearnPlay Quality](https://github.com/sal
 
 ## Demonstração e implantação
 
-**[Abrir o LearnPlay no Render](https://learnplay-lzk9.onrender.com/)**
+**[Abrir o LearnPlay no Cloudflare](https://learnplay-original.saleslima567.workers.dev/)**
 
-A implantação do protótipo usa `render.yaml` e o `Dockerfile` da raiz. O serviço compila React/Vite, executa a API Flask com Gunicorn e pode usar PostgreSQL gerenciado. Os e-mails de cadastro e recuperação são enviados pela API via Brevo. O worker da outbox demonstrativa é um processo separado.
+A versão pública usa Cloudflare Workers, D1 e Brevo. A implantação anterior no Render usa `render.yaml` e o `Dockerfile` da raiz. O serviço compila React/Vite, executa a API Flask com Gunicorn e pode usar PostgreSQL gerenciado. Os e-mails de cadastro e recuperação são enviados pela API via Brevo. O worker da outbox demonstrativa é um processo separado.
 
 Para criar outra implantação, conecte o repositório ao Render e configure as variáveis de ambiente exigidas pelo Blueprint. O nome técnico dos recursos no `render.yaml` pode diferir da marca **LearnPlay** exibida na interface.
 
@@ -227,7 +232,7 @@ Para criar outra implantação, conecte o repositório ao Render e configure as 
 - **Pagamentos:** confirmação simulada; não há gateway ou cobrança real.
 - **Material didático:** aulas escritas com exemplos e exercícios. A arquitetura documenta integração de mídia como evolução.
 - **Notificações de eventos dos cursos:** o worker registra o processamento em uma outbox demonstrativa. Os e-mails de autenticação usam o Brevo.
-- **Banco:** o repositório contém migrações Alembic verificadas em CI. A implantação atual usa o inicializador de tabelas. Ele adiciona as colunas de revisão das avaliações em bancos existentes e inicializa as tentativas antigas na versão 1.
+- **Banco:** o repositório contém migrações Alembic verificadas em CI. A implantação original em Flask usa o inicializador de tabelas. Ele adiciona as colunas de revisão das avaliações em bancos existentes e inicializa as tentativas antigas na versão 1.
 - **Produção:** disponibilidade, desempenho sob carga, backup e recuperação não foram validados para operação comercial.
 
 **Possíveis evoluções:** mais testes automatizados de ponta a ponta, integrações reais de mídia e pagamento, melhoria contínua da acessibilidade e otimização do bundle de frontend.
@@ -265,4 +270,4 @@ Para criar outra implantação, conecte o repositório ao Render e configure as 
 - O workflow de segurança executa `pip-audit` e `npm audit --audit-level=high`. As versões utilizadas estão em `backend/requirements.txt` e `frontend/package-lock.json`.
 - Pagamentos e certificados continuam demonstrativos: não utilizar como comprovação comercial ou certificação formal.
 
-Pendências: validar a configuração real do Render, rotação das credenciais existentes, MFA, proteção anti-bot, auditoria de dependências transitivas, testes de concorrência PostgreSQL e avaliação de CSP completa em staging.
+Pendências da implementação original em Flask: rotação das credenciais existentes, MFA, proteção anti-bot, auditoria de dependências transitivas, testes de concorrência PostgreSQL e avaliação de CSP completa em staging.

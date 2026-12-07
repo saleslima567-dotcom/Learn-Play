@@ -1,4 +1,6 @@
-# LearnPlay API
+# LearnPlay API · implementação original em Flask
+
+**[Abrir a versão pública no Cloudflare](https://learnplay-original.saleslima567.workers.dev/)**. A publicação atual usa Workers e D1. As instruções abaixo são específicas do backend Flask deste repositório.
 
 Flask REST API em `backend/learnplay/app.py`; sessão de servidor persistida no banco. `init_db.py` inicializa o esquema e os dados de demonstração uma vez antes do Gunicorn; `wsgi.py` chama essa inicialização quando executado diretamente no modo local. PostgreSQL é o padrão do Compose/Render; SQLite é usado na execução local/testes.
 
@@ -14,10 +16,10 @@ A implementação do banco de dados do LearnPlay teve apoio de inteligência art
 
 Em um banco vazio, execute `python -m alembic upgrade head` a partir de `backend/`, com `DATABASE_URL` apontando para esse banco. Para adotar a versão inicial em um banco já preenchido, primeiro valide um backup restaurável. Compare o esquema com `python check_baseline.py`. Quando a comparação confirmar a correspondência, registre a versão inicial com `python -m alembic stamp 20261129_baseline`. O stamp registra a versão sem recriar as tabelas.
 
-Em produção, `init_db.py` inicializa o esquema. Em bases existentes, ele acrescenta a coluna `revision` a `assessment` e `assessment_attempt` e aplica a versão 1 aos registros anteriores. A revisão `20261203_assessment_revision` aplica a mesma mudança pelo Alembic. A CI valida as migrações, a correspondência do esquema e os testes da API em PostgreSQL 17. A suíte aceita `LEARNPLAY_TEST_DATABASE_URL` para um banco descartável e local chamado `learnplay_test`.
+Na implantação em Flask, `init_db.py` inicializa o esquema. Em bases existentes, ele acrescenta a coluna `revision` a `assessment` e `assessment_attempt` e aplica a versão 1 aos registros anteriores. A revisão `20261203_assessment_revision` aplica a mesma mudança pelo Alembic. A CI valida as migrações, a correspondência do esquema e os testes da API em PostgreSQL 17. A suíte aceita `LEARNPLAY_TEST_DATABASE_URL` para um banco descartável e local chamado `learnplay_test`.
 
 
-## E-mails de cadastro e recuperação de senha no Render
+## E-mails no backend Flask (implantação anterior no Render)
 
 Configure o envio pela API HTTPS da Brevo. Verifique um remetente em **Senders, Domains & Dedicated IPs** na Brevo e deixe o rastreamento de cliques desativado para os e-mails de autenticação. Em **Environment** no serviço LearnPlay original, cadastre:
 
@@ -25,7 +27,7 @@ Configure o envio pela API HTTPS da Brevo. Verifique um remetente em **Senders, 
 | --- | --- |
 | `BREVO_API_KEY` | Chave da API criada na Brevo |
 | `PASSWORD_RESET_FROM_EMAIL` | E-mail remetente verificado |
-| `PUBLIC_APP_ORIGIN` | `https://learnplay-lzk9.onrender.com` |
+| `PUBLIC_APP_ORIGIN` | Origem HTTPS da instância Flask em configuração, sem barra final |
 
 Em **Criar conta**, a pessoa informa o e-mail e recebe um link válido por 60 minutos. A conta só é criada quando ela abre esse link e define o nome e a senha. O link anterior só é substituído quando o provedor aceita o novo envio. Se o reenvio falhar, o link anterior continua válido até o prazo original. Sem um provedor configurado, a API recusa pedidos de envio para cadastro. As contas existentes mantêm o acesso e a recuperação de senha. Na mesma aba, após sair da conta, a interface reconhece o e-mail da sessão recém-encerrada e oferece os atalhos para entrar ou recuperar a senha. Em sessões novas, a resposta pública é genérica.
 
