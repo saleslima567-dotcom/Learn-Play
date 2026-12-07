@@ -15,6 +15,7 @@ type AuthProps = {
   recentAccountEmail: string;
   setMode: (mode: string) => void;
   requestReset: (email: string) => Promise<string>;
+  recoveryByCode: boolean;
   recoveryStatus: 'loading' | 'available' | 'unavailable' | 'error';
   retryRecovery: () => void;
 };
@@ -26,7 +27,7 @@ const recoveryDescriptions: Record<AuthProps['recoveryStatus'], string> = {
   error: 'Não foi possível verificar a recuperação por e-mail.',
 };
 
-export default function Auth({mode, close, submit, setMode, requestRegistration, requestReset, recoveryStatus, retryRecovery, recentAccountEmail}: AuthProps) {
+export default function Auth({mode, close, submit, setMode, requestRegistration, requestReset, recoveryByCode, recoveryStatus, retryRecovery, recentAccountEmail}: AuthProps) {
   const [notice, setNotice] = useState('');
   const [recognizedAccount, setRecognizedAccount] = useState(false);
   const opener = React.useRef<HTMLElement | null>(null);
@@ -118,9 +119,10 @@ export default function Auth({mode, close, submit, setMode, requestRegistration,
       {mode === 'login' && <button type="button" className="auth-reset-link auth-reset-link--login"
         onClick={() => setMode('forgot')}>Esqueci minha senha</button>}
       {errors.root&&<small className="error" role="alert">{errors.root.message}</small>}
-      <button className="primary wide" disabled={isSubmitting}>{isSubmitting ? 'Aguarde…' : signingIn ? 'Entrar' : 'Enviar link'}　→</button>
+      <button className="primary wide" disabled={isSubmitting}>{isSubmitting ? 'Aguarde…' : signingIn ? 'Entrar' : recovering && recoveryByCode ? 'Enviar código' : 'Enviar link'}　→</button>
     </form>}
     {recovering && <div className="auth-recovery-actions">
+      {recoveryByCode && notice && <a className="auth-reset-link" href="/redefinir-senha">Inserir código</a>}
       {recoveryStatus === 'error' && <button type="button" className="auth-reset-link"
         onClick={retryRecovery}>Tentar novamente</button>}
       <button type="button" className="auth-reset-link" disabled={isSubmitting}

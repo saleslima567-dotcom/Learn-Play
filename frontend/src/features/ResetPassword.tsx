@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
-export default function ResetPassword({ confirm }: {
+const validCode = /^[A-Za-z0-9_-]{43}$/;
+
+export default function ResetPassword({ confirm, recoveryByCode }: {
   confirm: (token: string, password: string) => Promise<void>;
+  recoveryByCode: boolean;
 }) {
   const [token, setToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get('token') ?? '');
+  const [openedWithLink] = useState(() => validCode.test(token));
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const [pending, setPending] = useState(false);
@@ -24,6 +28,11 @@ export default function ResetPassword({ confirm }: {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+    const code = token.trim();
+    if (!validCode.test(code)) {
+      setError('Cole o código completo que chegou no e-mail.');
+      return;
+    }
     if (password !== repeat) {
       setError('As senhas precisam ser iguais.');
       return;
@@ -31,7 +40,7 @@ export default function ResetPassword({ confirm }: {
     setError('');
     setPending(true);
     try {
-      await confirm(token, password);
+      await confirm(code, password);
       setToken('');
       setPassword('');
       setRepeat('');
@@ -50,11 +59,15 @@ export default function ResetPassword({ confirm }: {
       {completed ? <>
         <p role="status">Entre novamente com a nova senha para acessar sua conta.</p>
         <a className="primary" href="/?entrar=1">Entrar</a>
-      </> : !/^[A-Za-z0-9_-]{43}$/.test(token) ? <>
+      </> : !openedWithLink && !recoveryByCode ? <>
         <p>Abra o link do e-mail ou solicite um novo na tela de login.</p>
         <a href="/?entrar=1">Voltar para entrar</a>
       </> : <form onSubmit={submit}>
         <p id="reset-password-hint">Use de 10 a 128 caracteres.</p>
+        {!openedWithLink && <label>Código do e-mail
+          <input required autoComplete="one-time-code" autoCapitalize="none" spellCheck={false}
+            maxLength={50} value={token} onChange={event => setToken(event.target.value)} disabled={pending}/>
+        </label>}
         <label>Nova senha
           <input type="password" autoComplete="new-password" required minLength={10} maxLength={128}
             aria-describedby="reset-password-hint" value={password}
