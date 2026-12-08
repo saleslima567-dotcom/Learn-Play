@@ -221,7 +221,7 @@ Veja o resultado das execuções em **[LearnPlay Quality](https://github.com/sal
 
 **[Abrir o LearnPlay no Cloudflare](https://learnplay-original.saleslima567.workers.dev/)**
 
-A versão pública usa Cloudflare Workers, D1 e Brevo. A implantação anterior no Render usa `render.yaml` e o `Dockerfile` da raiz. O serviço compila React/Vite, executa a API Flask com Gunicorn e pode usar PostgreSQL gerenciado. Os e-mails de cadastro e recuperação são enviados pela API via Brevo. O worker da outbox demonstrativa é um processo separado.
+A versão pública usa Cloudflare Workers, D1 e Brevo. Para editar e publicar a versão do Cloudflare pelo GitHub, consulte o [guia de publicação](cloudflare/BUILDS.md). A implantação anterior no Render usa `render.yaml` e o `Dockerfile` da raiz. O serviço compila React/Vite, executa a API Flask com Gunicorn e pode usar PostgreSQL gerenciado. Os e-mails de cadastro e recuperação são enviados pela API via Brevo. O worker da outbox demonstrativa é um processo separado.
 
 Para criar outra implantação, conecte o repositório ao Render e configure as variáveis de ambiente exigidas pelo Blueprint. O nome técnico dos recursos no `render.yaml` pode diferir da marca **LearnPlay** exibida na interface.
 
