@@ -88,12 +88,14 @@ export function Favorites({ items, pending, failed, open, toggle, explore, retry
   </main>;
 }
 
-const helpGroups = [
+const helpGroups = (recoveryByCode: boolean) => [
   {
     title: 'Conta e acesso',
     questions: [
       { question: 'Como crio minha conta?', answer: 'Selecione Criar conta e informe seu e-mail. Abra o link na sua caixa de entrada para confirmar o endereço e definir seu nome e sua senha.' },
-      { question: 'Como recupero minha senha?', answer: 'Selecione Esqueci minha senha e informe o e-mail do cadastro. Se o envio estiver disponível, abra o link recebido para escolher uma nova senha. Se a mensagem demorar, confira também a pasta de spam.' },
+      { question: 'Como recupero minha senha?', answer: recoveryByCode
+        ? 'Selecione Esqueci minha senha, informe o e-mail do cadastro e escolha Enviar código. Depois, selecione Inserir código e cole o código recebido. Se a mensagem demorar, confira também a pasta de spam.'
+        : 'Selecione Esqueci minha senha e informe o e-mail do cadastro. Se o envio estiver disponível, abra o link recebido para escolher uma nova senha. Se a mensagem demorar, confira também a pasta de spam.' },
     ],
   },
   {
@@ -117,9 +119,10 @@ type HelpProps = {
   recover: () => void;
   myCourses: () => void;
   signedIn: boolean;
+  recoveryByCode: boolean;
 };
 
-export function HelpPage({ recover, myCourses, signedIn }: HelpProps) {
+export function HelpPage({ recover, myCourses, signedIn, recoveryByCode }: HelpProps) {
   return <main className="student-page help-page">
     <div className="student-page-intro">
       <h1>Central de ajuda</h1>
@@ -138,7 +141,7 @@ export function HelpPage({ recover, myCourses, signedIn }: HelpProps) {
       </aside>
 
       <div className="help-topics">
-        {helpGroups.map(group => (
+          {helpGroups(recoveryByCode).map(group => (
           <section key={group.title}>
             <h2>{group.title}</h2>
             <div className="help-questions">

@@ -1,0 +1,27 @@
+{
+  "name": "learnplay-d1-staging",
+  "main": "deployed-worker.mjs",
+  "vars": {"LEARNPLAY_FULL_MODERATION": "1"},
+  "compatibility_date": "2026-12-06",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../frontend/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/certificados/*"]
+  },
+  "durable_objects": {
+    "bindings": [{"name": "AUTH_CRYPTO", "class_name": "PasswordVerifier"}, {"name": "PAYMENT_RENDER", "class_name": "PaymentRenderer"}]
+  },
+  "migrations": [{"tag": "v1-auth-crypto", "new_sqlite_classes": ["PasswordVerifier"]}, {"tag": "v2-payment-render", "new_sqlite_classes": ["PaymentRenderer"]}],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learnplay-d1-staging",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

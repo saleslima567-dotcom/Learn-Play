@@ -1,0 +1,58 @@
+{
+  "name": "learnplay-original",
+  "main": "deployed-worker.mjs",
+  "vars": {
+    "LEARNPLAY_FULL_MODERATION": "1",
+    "PUBLIC_APP_ORIGIN": "https://learnplay-original.saleslima567.workers.dev"
+  },
+  "compatibility_date": "2026-12-06",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../frontend/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*",
+      "/certificados/*"
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "AUTH_CRYPTO",
+        "class_name": "PasswordVerifier"
+      },
+      {
+        "name": "PAYMENT_RENDER",
+        "class_name": "PaymentRenderer"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-auth-crypto",
+      "new_sqlite_classes": [
+        "PasswordVerifier"
+      ]
+    },
+    {
+      "tag": "v2-payment-render",
+      "new_sqlite_classes": [
+        "PaymentRenderer"
+      ]
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learnplay-production-d1",
+      "database_id": "e8401d22-f82e-4442-b1ad-a2e3815c9104",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "keep_vars": true
+}

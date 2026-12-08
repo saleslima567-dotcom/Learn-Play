@@ -26,6 +26,7 @@ const TeacherCourseEditor = lazy(() => import('./features/TeacherCourseEditor').
 const Auth = lazy(() => import('./features/Auth'));
 const ConfirmEmail = lazy(() => import('./features/ConfirmEmail'));
 const ResetPassword = lazy(() => import('./features/ResetPassword'));
+const recoveryByCode = import.meta.env.VITE_PASSWORD_RECOVERY_MODE === 'code';
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1, refetchOnWindowFocus: false } } });
 let csrf='';
 async function api<T>(path:string,init:RequestInit={},csrfRetry=false):Promise<T>{const h=new Headers(init.headers);if(init.body)h.set('Content-Type','application/json');const mutating=['POST','PUT','PATCH','DELETE'].includes((init.method||'GET').toUpperCase());if(mutating){if(!csrf)csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;h.set('X-CSRF-Token',csrf)}const r=await fetch(path,{...init,headers:h,credentials:'include'});if(r.status===204)return undefined as T;const d=await r.json().catch(()=>({}));if(!r.ok&&r.status===403&&mutating&&!csrfRetry&&/csrf/i.test(d.detail||'')){csrf='';csrf=(await api<{csrf_token:string}>('/api/v1/auth/csrf')).csrf_token;return api<T>(path,init,true)}if(r.status===401&&!path.startsWith('/api/v1/auth/')) window.dispatchEvent(new Event('learnplay-session-ended'));if(!r.ok)throw Error(d.detail||`Erro ${r.status}`);return d}
@@ -289,7 +290,7 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
   pending={favoritesQuery.isPending} failed={favoritesQuery.isError} retry={() => void favoritesQuery.refetch()}/>
   :view==='teacher'?<Teacher note={note}/>
   :view==='about'?<AboutPage explore={() => goToPage('home')} help={() => goToPage('help')}/>
-  :view==='help'?<HelpPage recover={() => SM('forgot')} myCourses={() => goToPage('mine')} signedIn={user?.role === 'student'}/>:view==='admin'?<Admin note={note} currentUserId={user?.id||''}/>:<><main>
+  :view==='help'?<HelpPage recover={() => SM('forgot')} myCourses={() => goToPage('mine')} signedIn={user?.role === 'student'} recoveryByCode={recoveryByCode}/>:view==='admin'?<Admin note={note} currentUserId={user?.id||''}/>:<><main>
 <section className="hero explore-intro" aria-labelledby="explore-title">
   <div>
     <h1 id="explore-title">Seu próximo passo <em>começa aqui.</em></h1>
@@ -304,6 +305,7 @@ return <div className={paymentEnrollmentId ? 'shell checkout-shell' : 'shell'}><
       recoveryStatus={resetAvailability.isFetching ? 'loading' : resetAvailability.isError ? 'error' :
         resetAvailability.data?.enabled ? 'available' : 'unavailable'}
       retryRecovery={() => void resetAvailability.refetch()}
+      recoveryByCode={recoveryByCode}
       recentAccountEmail={user?.email ?? lastSignedOutEmail.current}
       requestRegistration={async email => (await api<{message:string}>('/api/v1/auth/registration-email/request', {
         method: 'POST', body: JSON.stringify({email}),
@@ -635,7 +637,7 @@ function Teacher({ note }: { note: (message: string) => void }) {
 
 function Admin({note,currentUserId}:{note:(s:string)=>void;currentUserId:string}){const[items,SI]=useState<U[]>([]),[query,SQ]=useState('');async function load(){SI((await api<{items:U[]}>('/api/v1/admin/users')).items)}useEffect(()=>{void load().catch(e=>note(e.message))},[]);async function role(u:U,r:string){try{await api(`/api/v1/admin/users/${u.id}`,{method:'PATCH',body:JSON.stringify({role:r})});await load();note('perfil atualizado.')}catch(e){note((e as Error).message)}}async function toggleStatus(u:U){try{await api(`/api/v1/admin/users/${u.id}`,{method:'PATCH',body:JSON.stringify({status:u.status==='active'?'suspended':'active'})});await load();note(u.status==='active'?'acesso suspenso.':'acesso reativado.')}catch(e){note((e as Error).message)}}async function removeStudent(u:U){if(u.role!=='student')return;if(!window.confirm(`Excluir permanentemente o aluno ${u.name} (${u.email})? Matrículas, favoritos e progresso também serão apagados.`))return;try{await api(`/api/v1/admin/users/${u.id}`,{method:'DELETE'});await load();note('aluno excluído do site e do banco de dados.')}catch(e){note((e as Error).message)}}const visible=items.filter(u=>`${u.name} ${u.email} ${u.role} ${u.status}`.toLowerCase().includes(query.trim().toLowerCase()));return <main className="dash"><small className="eyebrow">área administrativa</small><h1>visão geral da <em>plataforma.</em></h1><section className="panel"><h2>usuários · {items.length}</h2><div className="admin-tools"><label className="search"><Search size={15}/><input aria-label="Buscar por nome, e-mail, perfil ou estado" value={query} onChange={e=>SQ(e.target.value)} placeholder="buscar nome, e-mail ou perfil"/></label><small>{visible.length} encontrados</small></div>{visible.length?visible.map(u=><div className="row adminrow" key={u.id}><b>{u.name}<small>{u.email} · {u.status==='active'?'ativo':'suspenso'}</small></b><div className="admin-actions"><select aria-label={`Perfil de ${u.name}`} disabled={u.id===currentUserId} value={u.role} onChange={e=>void role(u,e.target.value)}><option value="student">aluno</option><option value="instructor">professor</option><option value="admin">administrador</option></select><button className="status-action" disabled={u.id===currentUserId} onClick={()=>void toggleStatus(u)}>{u.status==='active'?'suspender':'reativar'}</button>{u.role==='student'&&<button className="delete-action" onClick={()=>void removeStudent(u)}>excluir</button>}</div></div>):<p className="empty">nenhum usuário corresponde à busca.</p>}</section></main>}
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}>{location.pathname === '/redefinir-senha'
-  ? <Suspense fallback={<p role="status">Abrindo redefinição…</p>}><ResetPassword confirm={(token,password) =>
+  ? <Suspense fallback={<p role="status">Abrindo redefinição…</p>}><ResetPassword recoveryByCode={recoveryByCode} confirm={(token,password) =>
       api('/api/v1/auth/password-reset/confirm',{method:'POST',body:JSON.stringify({token,password})})}/></Suspense>
   : location.pathname === '/confirmar-email'
     ? <Suspense fallback={<p role="status">Abrindo cadastro…</p>}><ConfirmEmail complete={(token, name, password) =>
